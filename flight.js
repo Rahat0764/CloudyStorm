@@ -63,7 +63,7 @@ void main(){
   float phase=smoothstep(-.55,.75,uv.x*.9+uv.y*.25);
   vec3 lunar=vec3(1.,.96,.88)*(.92-.30*smoothstep(.44,.66,a)-crater+.10*(a-.4)-.10*m*m)*(.25+.75*phase);
   c=mix(c,lunar,(1.-smoothstep(.972,1.,m))*(.45+.55*dusk+.3*alt));}
- gl_FragColor=vec4(c,1.);
+ gl_FragColor=vec4(pow(max(c,vec3(0.)),vec3(2.2)),1.);
  #include <tonemapping_fragment>
  #include <colorspace_fragment>
 }`)
@@ -99,7 +99,9 @@ void main(){
  float plot=noise2(floor(field)*3.7);
  vec3 grass=mix(vec3(.16,.34,.13),vec3(.55,.58,.22),plot);
  grass=mix(grass,vec3(.72,.60,.28),smoothstep(.68,.9,plot));
- grass*=.86+.14*smoothstep(0.,.05,min(fract(field.x),fract(field.y)));
+ float detail=exp(-dist*.00042);
+ grass=mix(vec3(.30,.42,.20),grass,.35+.65*detail);
+ grass*=.86+.14*detail*smoothstep(0.,.05,min(fract(field.x),fract(field.y)));
  grass=mix(grass,vec3(.07,.24,.13)*(.65+.7*fine),smoothstep(.42,.62,patch+p.y*.0005));
  grass=mix(grass,vec3(.10,.30,.16),smoothstep(.55,.75,fb(q*.004+9.))*.55);
  vec3 rock=mix(vec3(.24,.23,.22),vec3(.62,.55,.46),rough);
@@ -107,13 +109,13 @@ void main(){
  vec3 c=mix(grass,rock,smoothstep(.13,.32,slope+rough*.20+p.y*.00005));
  c=mix(c,vec3(.42,.36,.30),smoothstep(.34,.55,slope));
  c=mix(c,vec3(.95,.97,1.),smoothstep(640.,800.,p.y+rough*260.-slope*900.));
- c*=.78+.30*fine+.18*rough;
+ c*=mix(.96,.78+.30*fine+.18*rough,detail);
  c=mix(vec3(.76,.68,.47),c,smoothstep(.5,10.,p.y));
  vec2 wq=mod(q+16384.,32768.)-16384.;
  float roadX=520.+260.*sin(wq.y*6.28318/8192.)+90.*sin(wq.y*6.28318/2048.);
  float roadD=abs(wq.x-roadX);
  float road=1.-smoothstep(7.,11.,roadD);
- road*=smoothstep(240.,120.,p.y);
+ road*=smoothstep(240.,120.,p.y)*exp(-dist*.00018);
  c=mix(c,vec3(.16,.17,.19),road*.92);
  c=mix(c,vec3(.95,.93,.85),road*(1.-smoothstep(0.,1.1,abs(roadD-6.5)))*.8);
  c=mix(c,vec3(.98,.85,.45),road*(1.-smoothstep(0.,.55,abs(roadD)))*step(.45,fract(wq.y/36.))*.85);
@@ -125,8 +127,8 @@ void main(){
  c*=ao*(vec3(.34,.42,.58)+vec3(1.05,.94,.76)*(light*.85+wrap*.30)*mix(.55,1.,cloudShade));
  c=mix(c,c*vec3(1.22,.70,.60),dusk*.8);
  float haze=1.-exp(-dist*.000062*exp(-cameraPosition.y/5200.));
- c=mix(c,mix(vec3(.70,.82,.94),vec3(.96,.56,.47),dusk),haze);
- gl_FragColor=vec4(c,1.);
+ c=mix(c,mix(vec3(.55,.70,.88),vec3(.96,.56,.47),dusk),haze);
+ gl_FragColor=vec4(pow(max(c,vec3(0.)),vec3(2.2)),1.);
  #include <tonemapping_fragment>
  #include <colorspace_fragment>
 }`)
@@ -139,7 +141,7 @@ void main(){
  float dist=distance(cameraPosition,p);
  float w1=fb(uv*vec2(.030,.075)+vec2(seconds*.42,seconds*.17));
  float w2=fb(uv*vec2(.11,.19)-vec2(seconds*.55,seconds*.23));
- float w3=fb(uv*vec2(.38,.62)+vec2(seconds*1.15,-seconds*.7));
+ float w3=mix(.5,fb(uv*vec2(.38,.62)+vec2(seconds*1.15,-seconds*.7)),exp(-dist*.0012));
  vec3 normal=normalize(vec3((w1-.5)*.30+(w2-.5)*.20+(w3-.5)*.10,1.,(w2-.5)*.34+(w3-.5)*.16));
  vec3 sunDir=normalize(mix(vec3(-.83,.55,-.35),vec3(-.23,.10,-1.),dusk));
  vec3 hv=normalize(v+sunDir);
@@ -156,14 +158,14 @@ void main(){
  c=mix(c,vec3(.96,.98,1.),clamp(foam,0.,1.)*.75);
  c+=vec3(1.,.84,.56)*spec*(1.-dusk*.35)+dusk*vec3(1.,.45,.18)*spec*.8;
  float haze=1.-exp(-dist*.000058*exp(-cameraPosition.y/5200.));
- c=mix(c,mix(vec3(.70,.82,.94),vec3(.96,.56,.47),dusk),haze);
- gl_FragColor=vec4(c,1.);
+ c=mix(c,mix(vec3(.55,.70,.88),vec3(.96,.56,.47),dusk),haze);
+ gl_FragColor=vec4(pow(max(c,vec3(0.)),vec3(2.2)),1.);
  #include <tonemapping_fragment>
  #include <colorspace_fragment>
 }`)
 const surface=new T.Mesh(new T.PlaneGeometry(90000,90000),water)
 surface.rotation.x=-PI/2;scene.add(surface)
-const land=new T.PlaneGeometry(L,L,512,512);land.rotateX(-PI/2)
+const land=new T.PlaneGeometry(L,L,384,384);land.rotateX(-PI/2)
 const pos=land.attributes.position
 for(let i=0;i<pos.count;i++)pos.setY(i,height(pos.getX(i),pos.getZ(i)))
 land.computeVertexNormals()
@@ -232,7 +234,7 @@ void main(){
  }
  if(acc.a<.004)discard;
  vec3 haze=mix(vec3(.77,.86,.95),vec3(.96,.61,.54),dusk);
- gl_FragColor=vec4(mix(haze,acc.rgb/acc.a,fade),acc.a*min(1.,fade*4.));
+ gl_FragColor=vec4(pow(max(mix(haze,acc.rgb/acc.a,fade),vec3(0.)),vec3(2.2)),acc.a*min(1.,fade*4.));
  #include <tonemapping_fragment>
  #include <colorspace_fragment>
 }`
@@ -268,7 +270,7 @@ void main(){
  c+=vec3(1.,.88,.66)*edge*.16*(1.-dusk*.4);
  float dist=distance(cameraPosition,p);
  c=mix(c,mix(vec3(.74,.84,.95),vec3(.96,.58,.48),dusk),1.-exp(-dist*.000045));
- gl_FragColor=vec4(c,cover*.96*fade);
+ gl_FragColor=vec4(pow(max(c,vec3(0.)),vec3(2.2)),cover*.96*fade);
  #include <tonemapping_fragment>
  #include <colorspace_fragment>
 }`)
@@ -766,7 +768,7 @@ function draw(t){
  obj.position.set(P.x+dx,y+sin(clock*.041+x)*12,P.z+dz)
  let u=obj.material.uniforms
  u.fade.value=clamp((limit-len)/2600)*exp(-len*.000052)
- u.steps.value=Math.round((quality===1?22:quality===2?60:mobile?30:44)*clamp(size/max(len,1)*1.7,.38,1))
+ u.steps.value=Math.round((quality===1?20:quality===2?56:mobile?26:36)*clamp(size/max(len,1)*1.7,.38,1))
  }
  deck.position.x=Math.round(P.x/512)*512;deck.position.z=Math.round(P.z/512)*512
  deckMat.uniforms.fade.value=clamp(abs(cam.position.y-2480)/620,.12,1)
