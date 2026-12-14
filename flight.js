@@ -13,7 +13,7 @@ function resize(){
  document.body.classList.toggle('turn',rotated)
  const a=rotated?innerHeight/innerWidth:innerWidth/innerHeight
  cam.aspect=a;cam.fov=baseFov=a<1?72:56;cam.updateProjectionMatrix()
- r.setPixelRatio(min(devicePixelRatio*1.25,sqrt(([mobile?780000:1850000,420000,3100000][quality])*scale/(innerWidth*innerHeight))))
+ r.setPixelRatio(min(devicePixelRatio*1.6,sqrt(([mobile?1350000:3200000,650000,4600000][quality])*scale/(innerWidth*innerHeight))))
  r.setSize(rotated?innerHeight:innerWidth,rotated?innerWidth:innerHeight,false)
 }
 onresize=resize;resize()
@@ -89,51 +89,52 @@ function height(x,z){
  h=min(h,58+max(0,z+2160)*.02+valley*valley*1500)
  return 32+(h-32)*pad*pad*(3-2*pad)
 }
-const terrain=shader(`
-void main(){
- vec2 q=p.xz;
- float dist=distance(cameraPosition,p);
- vec3 norm=normalize(terrainNormal);
- float rough=fb(q*.028),fine=fb(q*.21),g=fb(q*.0016),patch=fb(q*.00055+4.);
- vec2 field=mat2(.91,.42,-.42,.91)*q/vec2(230.,135.)+g*.8;
- float plot=noise2(floor(field)*3.7);
- vec3 grass=mix(vec3(.16,.34,.13),vec3(.55,.58,.22),plot);
- grass=mix(grass,vec3(.72,.60,.28),smoothstep(.68,.9,plot));
- float detail=exp(-dist*.00042);
- grass=mix(vec3(.30,.42,.20),grass,.35+.65*detail);
- grass*=.86+.14*detail*smoothstep(0.,.05,min(fract(field.x),fract(field.y)));
- grass=mix(grass,vec3(.07,.24,.13)*(.65+.7*fine),smoothstep(.42,.62,patch+p.y*.0005));
- grass=mix(grass,vec3(.10,.30,.16),smoothstep(.55,.75,fb(q*.004+9.))*.55);
- vec3 rock=mix(vec3(.24,.23,.22),vec3(.62,.55,.46),rough);
- float slope=1.-norm.y;
- vec3 c=mix(grass,rock,smoothstep(.13,.32,slope+rough*.20+p.y*.00005));
- c=mix(c,vec3(.42,.36,.30),smoothstep(.34,.55,slope));
- c=mix(c,vec3(.95,.97,1.),smoothstep(640.,800.,p.y+rough*260.-slope*900.));
- c*=mix(.96,.78+.30*fine+.18*rough,detail);
- c=mix(vec3(.76,.68,.47),c,smoothstep(.5,10.,p.y));
- vec2 wq=mod(q+16384.,32768.)-16384.;
- float roadX=520.+260.*sin(wq.y*6.28318/8192.)+90.*sin(wq.y*6.28318/2048.);
- float roadD=abs(wq.x-roadX);
- float road=1.-smoothstep(7.,11.,roadD);
- road*=smoothstep(240.,120.,p.y)*exp(-dist*.00018);
- c=mix(c,vec3(.16,.17,.19),road*.92);
- c=mix(c,vec3(.95,.93,.85),road*(1.-smoothstep(0.,1.1,abs(roadD-6.5)))*.8);
- c=mix(c,vec3(.98,.85,.45),road*(1.-smoothstep(0.,.55,abs(roadD)))*step(.45,fract(wq.y/36.))*.85);
- vec3 sunDir=normalize(mix(vec3(-.83,.55,-.35),vec3(-.23,.10,-1.),dusk));
- float light=max(dot(norm,sunDir),0.);
- float wrap=clamp((dot(norm,sunDir)+.55)/1.55,0.,1.);
- float cloudShade=smoothstep(.34,.60,fb((q-vec2(seconds*9.,seconds*2.5))*.00085+13.));
- float ao=.62+.38*clamp(norm.y,0.,1.);
- c*=ao*(vec3(.34,.42,.58)+vec3(1.05,.94,.76)*(light*.85+wrap*.30)*mix(.55,1.,cloudShade));
- c=mix(c,c*vec3(1.22,.70,.60),dusk*.8);
- float haze=1.-exp(-dist*.000062*exp(-cameraPosition.y/5200.));
- c=mix(c,mix(vec3(.55,.70,.88),vec3(.96,.56,.47),dusk),haze);
- gl_FragColor=vec4(pow(max(c,vec3(0.)),vec3(2.2)),1.);
- #include <tonemapping_fragment>
- #include <colorspace_fragment>
-}`)
-terrain.vertexShader='varying vec3 terrainNormal; '+terrain.vertexShader.replace('p=(modelMatrix','terrainNormal=normal;p=(modelMatrix')
-terrain.fragmentShader='varying vec3 terrainNormal; '+terrain.fragmentShader
+const terrain=new T.MeshStandardMaterial({color:0xffffff,roughness:.94,metalness:0})
+terrain.onBeforeCompile=sh=>{
+ sh.uniforms.seconds=timeUniform;sh.uniforms.dusk=duskUniform;sh.uniforms.tex={value:texture}
+ sh.vertexShader='varying vec3 vTerrPos;varying vec3 vTerrNormal;\n'+sh.vertexShader.replace('#include <begin_vertex>',
+  '#include <begin_vertex>\n vTerrPos=(modelMatrix*vec4(position,1.)).xyz;vTerrNormal=normalize(mat3(modelMatrix)*objectNormal);')
+ sh.fragmentShader=('varying vec3 vTerrPos;varying vec3 vTerrNormal;\n'+shared.replace('varying vec3 p;','')+sh.fragmentShader)
+ .replace('#include <map_fragment>',`
+  vec3 p=vTerrPos;vec2 q=p.xz;
+  float dist=distance(cameraPosition,p);
+  float detail=exp(-dist*.00040);
+  vec3 norm=normalize(vTerrNormal);
+  float slope=1.-clamp(norm.y,0.,1.);
+  float macro=fb(q*.0014),det=fb(q*.022),micro=noise2(q*.16);
+  vec2 fieldUv=q*.0046+vec2(fb(q*.0009)*1.35,fb(q*.0009+9.2)*1.35);
+  vec2 cell=floor(fieldUv),frac=fract(fieldUv);
+  float cellId=noise2(cell*3.7);
+  vec3 parcel=cellId<.34?vec3(.21,.48,.19):cellId<.65?vec3(.35,.56,.22):cellId<.85?vec3(.52,.55,.25):vec3(.24,.40,.18);
+  parcel+=sin((q.x*cos(cellId*6.28)+q.y*sin(cellId*6.28))*.28)*.028*detail;
+  float flower=noise2(q*.32);
+  if(flower>.80&&cellId<.5)parcel=mix(parcel,vec3(.95,.88,.42),.32*detail);
+  float border=min(min(frac.x,1.-frac.x),min(frac.y,1.-frac.y));
+  parcel=mix(parcel,vec3(.11,.26,.11),(1.-smoothstep(.015,.048,border))*.75);
+  float farm=(1.-smoothstep(120.,240.,p.y))*(1.-smoothstep(.04,.15,slope))*smoothstep(6.,16.,p.y);
+  vec3 hill=mix(vec3(.18,.40,.17),vec3(.32,.51,.22),macro);
+  vec3 land=mix(mix(hill,vec3(.11,.28,.14),smoothstep(95.,360.,p.y)*.62),parcel,farm*.88);
+  float beach=1.-smoothstep(1.2,9.5,p.y);
+  land=mix(land,mix(vec3(.72,.66,.50),vec3(.86,.81,.66),det),beach*(1.-smoothstep(.25,.5,slope)));
+  float rockMask=smoothstep(.16,.36,slope+max(0.,p.y-300.)*.0007);
+  float strata=noise2(vec2(q.x*.008,p.y*.055));
+  land=mix(land,mix(vec3(.33,.34,.37),vec3(.56,.52,.47),strata*.72+micro*.28),clamp(rockMask,0.,1.));
+  float snow=smoothstep(520.,720.,p.y+macro*120.)*(.35+.65*(1.-smoothstep(.38,.62,slope)));
+  land=mix(land,vec3(.96,.98,1.)*(.95+.05*micro),clamp(snow,0.,1.));
+  land*=.93+.15*det*(1.-snow*.6);
+  vec2 wq=mod(q+16384.,32768.)-16384.;
+  float roadX=520.+260.*sin(wq.y*6.28318/8192.)+90.*sin(wq.y*6.28318/2048.);
+  float roadD=abs(wq.x-roadX);
+  float road=(1.-smoothstep(7.,11.,roadD))*smoothstep(240.,120.,p.y)*exp(-dist*.00016);
+  land=mix(land,vec3(.16,.17,.19),road*.92);
+  land=mix(land,vec3(.95,.93,.85),road*(1.-smoothstep(0.,1.1,abs(roadD-6.5)))*.8);
+  land=mix(land,vec3(.98,.85,.45),road*(1.-smoothstep(0.,.55,abs(roadD)))*step(.45,fract(wq.y/36.))*.85);
+  float cloudShadow=smoothstep(.46,.62,fb((q-vec2(seconds*9.,seconds*2.5))*.00062+13.));
+  land=mix(land,land*vec3(.62,.72,.95)*.78,cloudShadow*.85);
+  land=mix(land,land*vec3(1.18,.72,.62),dusk*.75);
+  diffuseColor.rgb*=land;
+ `)
+}
 const water=shader(`
 void main(){
  vec2 uv=p.xz;
@@ -165,16 +166,16 @@ void main(){
 }`)
 const surface=new T.Mesh(new T.PlaneGeometry(90000,90000),water)
 surface.rotation.x=-PI/2;scene.add(surface)
-const land=new T.PlaneGeometry(L,L,384,384);land.rotateX(-PI/2)
+const land=new T.PlaneGeometry(L,L,512,512);land.rotateX(-PI/2)
 const pos=land.attributes.position
 for(let i=0;i<pos.count;i++)pos.setY(i,height(pos.getX(i),pos.getZ(i)))
 land.computeVertexNormals()
-const farLand=new T.PlaneGeometry(L,L,128,128);farLand.rotateX(-PI/2)
+const farLand=new T.PlaneGeometry(L,L,160,160);farLand.rotateX(-PI/2)
 const farPos=farLand.attributes.position
 for(let i=0;i<farPos.count;i++)farPos.setY(i,height(farPos.getX(i),farPos.getZ(i)))
 farLand.computeVertexNormals()
 const tiles=[]
-for(let i=-1;i<=1;i++)for(let j=-1;j<=1;j++){const t=new T.Mesh(land,terrain);tiles.push({t,i,j});scene.add(t)}
+for(let i=-1;i<=1;i++)for(let j=-1;j<=1;j++){const t=new T.Mesh(land,terrain);t.receiveShadow=true;tiles.push({t,i,j});scene.add(t)}
 // World-space density and sunlight volumes. Each voxel holds water and transmittance.
 function weatherMap(seedIndex){
  const w=96,area=w*w,field=new Uint8Array(w*area*2)
@@ -281,37 +282,30 @@ deck.rotation.x=-PI/2;deck.position.y=2480;deck.renderOrder=4;scene.add(deck)
 // Stream groves around the aircraft: pines, round broadleaf and poplars,
 // each with a soft ground shadow so they sit on the terrain.
 function pine(){
- const vertices=[]
- for(let i=0;i<3;i++){
- const radius=1-i*.205,base=-.39+i*.215
- for(let j=0;j<6;j++){
- const a=j*PI/3+i,b=a+PI/3
- vertices.push(0,base+.46,0,radius*cos(b),base,radius*sin(b),radius*cos(a),base,radius*sin(a))
- }}
- const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(vertices,3));g.computeVertexNormals();return g
+ const g=new T.ConeGeometry(1,2.7,9);g.translate(0,.55,0);return g
 }
 function canopy(){
- const g=new T.IcosahedronGeometry(1,1),a=g.attributes.position
+ const g=new T.IcosahedronGeometry(1,2),a=g.attributes.position
  for(let i=0;i<a.count;i++){
-  const x=a.getX(i),y=a.getY(i),z=a.getZ(i),f=1+.16*sin(x*7.3)*cos(z*6.1)+.1*sin(y*9.7)
-  a.setXYZ(i,x*f,y*.82*f,z*f)
+  const x=a.getX(i),y=a.getY(i),z=a.getZ(i),f=1+.10*sin(x*5.1)*cos(z*4.3)+.06*sin(y*7.7)
+  a.setXYZ(i,x*f,y*.88*f,z*f)
  }
  g.computeVertexNormals();return g
 }
-const leafMat=new T.MeshLambertMaterial({color:0xffffff,flatShading:true})
-const trunkMat=new T.MeshLambertMaterial({color:0x5a4230})
+const leafMat=new T.MeshStandardMaterial({color:0xffffff,roughness:.85})
+const trunkMat=new T.MeshStandardMaterial({color:0x523b28,roughness:.95})
 const blobMat=new T.MeshBasicMaterial({color:0x0a1c14,transparent:true,opacity:.30,depthWrite:false})
 const blobGeo=new T.CircleGeometry(1,20);blobGeo.rotateX(-PI/2)
 let forest=[],treeSeed=seed
 for(let j=0;j<25;j++){
  const pineMesh=new T.InstancedMesh(pine(),leafMat,620)
  const leafMesh=new T.InstancedMesh(canopy(),leafMat,620)
- const poplarMesh=new T.InstancedMesh(new T.ConeGeometry(.42,1,7),leafMat,320)
- const trunkMesh=new T.InstancedMesh(new T.CylinderGeometry(.09,.14,1,5),trunkMat,940)
- const shadowMesh=new T.InstancedMesh(blobGeo,blobMat,1560)
- shadowMesh.renderOrder=1
- for(const o of [pineMesh,leafMesh,poplarMesh,trunkMesh,shadowMesh])scene.add(o)
- forest.push({pineMesh,leafMesh,poplarMesh,trunkMesh,shadowMesh})
+ const poplarMesh=new T.InstancedMesh(new T.ConeGeometry(.42,2.4,9),leafMat,320)
+ const trunkMesh=new T.InstancedMesh(new T.CylinderGeometry(.09,.15,1,6),trunkMat,940)
+ pineMesh.castShadow=leafMesh.castShadow=poplarMesh.castShadow=true
+ pineMesh.receiveShadow=leafMesh.receiveShadow=true
+ for(const o of [pineMesh,leafMesh,poplarMesh,trunkMesh])scene.add(o)
+ forest.push({pineMesh,leafMesh,poplarMesh,trunkMesh})
 }
 const tree=new T.Object3D(),leaf=new T.Color()
 function roadAt(z){return 520+260*sin(z*tau/8192)+90*sin(z*tau/2048)}
@@ -323,42 +317,37 @@ function grow(x,z){
  let slot=forest[((a%5+5)%5)*5+(b%5+5)%5]
  if(slot.a===a&&slot.b===b)continue
  slot.a=a;slot.b=b
- let counts={pineMesh:0,leafMesh:0,poplarMesh:0,trunkMesh:0,shadowMesh:0}
+ let counts={pineMesh:0,leafMesh:0,poplarMesh:0,trunkMesh:0}
  seed=((a*7039+b*11023+131)>>>0)||7
  for(let j=0;j<34;j++){
  let X=(a+rand())*1000,Z=(b+rand())*1000,h=height(X,Z)
  if(h<16||h>680)continue
  for(let k=0;k<46;k++){
- let tx=X+(rand()+rand()-1)*150,tz=Z+(rand()+rand()-1)*150,ty=height(tx,tz),size=13+rand()*19
+ let tx=X+(rand()+rand()-1)*150,tz=Z+(rand()+rand()-1)*150,ty=height(tx,tz),size=10+rand()*11
  const wx=tx-L*Math.round(tx/L),wz=tz-L*Math.round(tz/L)
  if((abs(wx-865)<120&&abs(wz+3350)<1750)||ty<14||ty>720||abs(wx-roadAt(wz))<30)continue
  const kind=rand(),yaw=rand()*tau
  tree.rotation.set(0,yaw,0)
  if(kind<.42+ty/1600){
   if(counts.pineMesh>=620)continue
-  tree.position.set(tx,ty+size*.30,tz);tree.scale.set(size*.30,size*1.35,size*.30);tree.updateMatrix()
+  tree.position.set(tx,ty+size*.42,tz);tree.scale.set(size*.34,size*.62,size*.34);tree.updateMatrix()
   slot.pineMesh.setMatrixAt(counts.pineMesh,tree.matrix)
-  slot.pineMesh.setColorAt(counts.pineMesh++,leaf.setHex(0x17402e).multiplyScalar(.55+rand()*.8))
+  slot.pineMesh.setColorAt(counts.pineMesh++,leaf.setHSL(.31+(rand()-.5)*.05,.46+rand()*.14,.17+rand()*.10))
  }else if(kind<.86){
   if(counts.leafMesh>=620||counts.trunkMesh>=940)continue
   tree.position.set(tx,ty+size*.16,tz);tree.scale.set(size*.10,size*.34,size*.10);tree.updateMatrix()
   slot.trunkMesh.setMatrixAt(counts.trunkMesh++,tree.matrix)
-  tree.position.set(tx,ty+size*.62,tz);tree.scale.set(size*.46,size*.52,size*.46);tree.updateMatrix()
+  tree.position.set(tx,ty+size*.68,tz);tree.scale.set(size*.44,size*.46,size*.44);tree.updateMatrix()
   slot.leafMesh.setMatrixAt(counts.leafMesh,tree.matrix)
-  const autumn=rand()<.09
-  slot.leafMesh.setColorAt(counts.leafMesh++,leaf.setHex(autumn?[0xc46a24,0xd99a2b,0xa8431f][floor(rand()*3)]:0x2c6b34).multiplyScalar(.55+rand()*.85))
+  if(rand()<.04)slot.leafMesh.setColorAt(counts.leafMesh++,leaf.setHSL(.07+rand()*.04,.62,.34+rand()*.10))
+  else slot.leafMesh.setColorAt(counts.leafMesh++,leaf.setHSL(.27+(rand()-.5)*.06,.52+rand()*.16,.24+rand()*.12))
  }else{
   if(counts.poplarMesh>=320||counts.trunkMesh>=940)continue
   tree.position.set(tx,ty+size*.14,tz);tree.scale.set(size*.08,size*.30,size*.08);tree.updateMatrix()
   slot.trunkMesh.setMatrixAt(counts.trunkMesh++,tree.matrix)
-  tree.position.set(tx,ty+size*.72,tz);tree.scale.set(size*.34,size*1.25,size*.34);tree.updateMatrix()
+  tree.position.set(tx,ty+size*.78,tz);tree.scale.set(size*.36,size*.72,size*.36);tree.updateMatrix()
   slot.poplarMesh.setMatrixAt(counts.poplarMesh,tree.matrix)
-  slot.poplarMesh.setColorAt(counts.poplarMesh++,leaf.setHex(0x2f7a3d).multiplyScalar(.55+rand()*.8))
- }
- if(counts.shadowMesh<1560){
-  tree.rotation.set(0,0,0);tree.position.set(tx+size*.42,ty+1.1,tz+size*.18)
-  tree.scale.set(size*.52,1,size*.40);tree.updateMatrix()
-  slot.shadowMesh.setMatrixAt(counts.shadowMesh++,tree.matrix)
+  slot.poplarMesh.setColorAt(counts.poplarMesh++,leaf.setHSL(.29+(rand()-.5)*.04,.50+rand()*.14,.22+rand()*.10))
  }
  }}
  for(const key of Object.keys(counts)){
@@ -369,7 +358,7 @@ function grow(x,z){
  }
  seed=treeSeed
 }
-const sun=new T.DirectionalLight(0xffe6c7,3.2);scene.add(sun,sun.target,new T.HemisphereLight(0xe2f1ff,0x788090,1.85))
+const sun=new T.DirectionalLight(0xfffaf0,3.1);scene.add(sun,sun.target,new T.HemisphereLight(0x6ba6e8,0x3b563c,1.05))
 r.shadowMap.enabled=true;r.shadowMap.type=T.PCFSoftShadowMap;sun.castShadow=true;sun.shadow.mapSize.set(2048,2048)
 Object.assign(sun.shadow.camera,{left:-170,right:170,bottom:-170,top:170,near:10,far:900});sun.shadow.normalBias=.012;sun.shadow.bias=-.00025
 const craft=new T.Group();scene.add(craft)
@@ -498,9 +487,7 @@ const rotors=[]
  roofGeo.computeVertexNormals()
  const wallMesh=new T.InstancedMesh(new T.BoxGeometry(1,1,1),new T.MeshStandardMaterial({roughness:.85}),houses.length)
  const roofMesh=new T.InstancedMesh(roofGeo,new T.MeshStandardMaterial({roughness:.8,flatShading:true}),houses.length)
- const houseShadow=new T.InstancedMesh(blobGeo,blobMat,houses.length)
- const windowMesh=new T.InstancedMesh(new T.PlaneGeometry(1.7,2.3),new T.MeshBasicMaterial({color:0xffd98a}),houses.length*4)
- houseShadow.renderOrder=1
+  const windowMesh=new T.InstancedMesh(new T.PlaneGeometry(1.7,2.3),new T.MeshBasicMaterial({color:0xffd98a}),houses.length*4)
  const dummy=new T.Object3D(),col=new T.Color()
  const wallColors=[0xf3ead8,0xe8dcc4,0xd9b48f,0xc98d68,0xf6f2e8,0xb7c4c9,0xe3c9a8]
  const roofColors=[0x9c3d2a,0x7a4a30,0x4c5a66,0x2f6f6a,0xb5542f,0x5d4037]
@@ -511,8 +498,6 @@ const rotors=[]
   wallMesh.setMatrixAt(i,dummy.matrix);wallMesh.setColorAt(i,col.setHex(wallColors[floor(rand()*wallColors.length)]))
   dummy.position.y=house.y+house.h-1;dummy.scale.set(house.w,house.h*.62,house.d);dummy.updateMatrix()
   roofMesh.setMatrixAt(i,dummy.matrix);roofMesh.setColorAt(i,col.setHex(roofColors[floor(rand()*roofColors.length)]))
-  dummy.rotation.set(0,0,0);dummy.position.set(house.x+house.w*.55,house.y+1.2,house.z+house.d*.25)
-  dummy.scale.set(house.w*.95,1,house.d*.8);dummy.updateMatrix();houseShadow.setMatrixAt(i,dummy.matrix)
   for(let k=0;k<4;k++){
    const side=k<2?1:-1,off=(k%2?-.24:.24)*house.w
    dummy.rotation.set(0,house.yaw+(side>0?0:PI),0)
@@ -525,7 +510,7 @@ const rotors=[]
  })
  windowMesh.count=wi
  wallMesh.castShadow=wallMesh.receiveShadow=true;roofMesh.castShadow=true
- settlements.add(wallMesh,roofMesh,houseShadow,windowMesh)
+ settlements.add(wallMesh,roofMesh,windowMesh)
  // church towers
  const towerMesh=new T.InstancedMesh(new T.BoxGeometry(11,42,11),new T.MeshStandardMaterial({color:0xe9dfca,roughness:.9}),villages.length)
  const spireMesh=new T.InstancedMesh(new T.ConeGeometry(9,24,4),new T.MeshStandardMaterial({color:0x3d5a66,roughness:.8,flatShading:true}),villages.length)
@@ -555,7 +540,7 @@ const rotors=[]
   }
   turbine.add(rotor);rotors.push(rotor)
   const shadow=new T.Mesh(blobGeo,blobMat)
-  shadow.scale.set(58,1,15);shadow.position.set(tx+52,ty+1.4,tz+22);shadow.renderOrder=1
+  shadow.scale.set(46,1,11);shadow.position.set(tx+52,ty+1.4,tz+22);shadow.renderOrder=1;shadow.material=blobMat
   settlements.add(turbine,shadow)
  }
  seed=savedSeed
@@ -754,7 +739,7 @@ function draw(t){
  ring.visible=!free&&!clean&&!!gates[gate]&&!preview;if(ring.visible)ring.position.copy(gates[gate])
  for(let {t,i,j} of tiles){
  t.position.set((Math.round(P.x/L)+i)*L,0,(Math.round(P.z/L)+j)*L)
- const near=Math.max(abs(P.x-t.position.x),abs(P.z-t.position.z))<L*.74
+ const near=Math.max(abs(P.x-t.position.x),abs(P.z-t.position.z))<L*.52
  t.geometry=near?land:farLand
  }
  surface.position.set(P.x,0,P.z)
@@ -779,10 +764,10 @@ function draw(t){
  const shadowScale=7+agl*.035
  planeShadow.scale.set(shadowScale*1.7,1,shadowScale)
  planeShadow.rotation.y=-yaw
- planeShadow.material.opacity=clamp(.46-agl/2400,0,.46)
+ planeShadow.material.opacity=agl<220?0:clamp(.34-(agl-220)/2600,0,.34)
  planeShadow.visible=planeShadow.material.opacity>.02
  grow(P.x,P.z);r.render(scene,cam)
- if(playing&&!quality&&dt>.039&&clock>2&&scale>.42&&t-lastChange>3500){lastChange=t;scale*=.78;resize()}
+ if(playing&&!quality&&dt>.034&&clock>2&&scale>.42&&t-lastChange>2600){lastChange=t;scale*=.78;resize()}
  requestAnimationFrame(draw)
 }
 let lastChange=0
