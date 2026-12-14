@@ -81,9 +81,9 @@ function height(x,z){
  const hills=clamp((river-.075)*1.85)
  const ridge=50+620*hills**1.9
  const rolling=26+58*n(u*36+7,v*36+3)+22*n(u*144+11,v*144+5)
- let base=rolling+ridge*f*.52-210*exp(-river*river*260)
+ let base=rolling+ridge*f*.52-88*exp(-river*river*260)
  const basin=lake(x,z)+.10*(n(x/520,z/600)-.5)
- let h=min(base,(basin-.99)*520+max(0,basin-1.32)**2*2600)
+ let h=min(base,(basin-.99)*96+max(0,basin-1.32)**2*1900)
  const pad=clamp(max((abs(x-865)-150)/260,(abs(z+3350)-820)/300))
  const valley=clamp(max((abs(x-865)-420)/1500,(abs(z+2970)-2600)/1400))
  h=min(h,58+max(0,z+2160)*.02+valley*valley*1500)
@@ -102,15 +102,15 @@ terrain.onBeforeCompile=sh=>{
   vec3 norm=normalize(vTerrNormal);
   float slope=1.-clamp(norm.y,0.,1.);
   float macro=fb(q*.0014),det=fb(q*.022),micro=noise2(q*.16);
-  vec2 fieldUv=q*.0046+vec2(fb(q*.0009)*1.35,fb(q*.0009+9.2)*1.35);
+  vec2 fieldUv=q*.0039+vec2(fb(q*.0009)*2.3,fb(q*.0009+9.2)*2.3);
   vec2 cell=floor(fieldUv),frac=fract(fieldUv);
   float cellId=noise2(cell*3.7);
-  vec3 parcel=cellId<.34?vec3(.21,.48,.19):cellId<.65?vec3(.35,.56,.22):cellId<.85?vec3(.52,.55,.25):vec3(.24,.40,.18);
+  vec3 parcel=cellId<.34?vec3(.23,.47,.20):cellId<.65?vec3(.33,.54,.23):cellId<.85?vec3(.47,.53,.26):vec3(.26,.42,.20);
   parcel+=sin((q.x*cos(cellId*6.28)+q.y*sin(cellId*6.28))*.28)*.028*detail;
   float flower=noise2(q*.32);
   if(flower>.80&&cellId<.5)parcel=mix(parcel,vec3(.95,.88,.42),.32*detail);
   float border=min(min(frac.x,1.-frac.x),min(frac.y,1.-frac.y));
-  parcel=mix(parcel,vec3(.11,.26,.11),(1.-smoothstep(.015,.048,border))*.75);
+  parcel=mix(parcel,vec3(.14,.30,.14),(1.-smoothstep(.010,.040,border))*.42);
   float farm=(1.-smoothstep(120.,240.,p.y))*(1.-smoothstep(.04,.15,slope))*smoothstep(6.,16.,p.y);
   vec3 hill=mix(vec3(.18,.40,.17),vec3(.32,.51,.22),macro);
   vec3 land=mix(mix(hill,vec3(.11,.28,.14),smoothstep(95.,360.,p.y)*.62),parcel,farm*.88);
@@ -140,32 +140,33 @@ void main(){
  vec2 uv=p.xz;
  vec3 v=normalize(cameraPosition-p);
  float dist=distance(cameraPosition,p);
+ float detail=exp(-dist*.0009);
  float w1=fb(uv*vec2(.030,.075)+vec2(seconds*.42,seconds*.17));
  float w2=fb(uv*vec2(.11,.19)-vec2(seconds*.55,seconds*.23));
- float w3=mix(.5,fb(uv*vec2(.38,.62)+vec2(seconds*1.15,-seconds*.7)),exp(-dist*.0012));
- vec3 normal=normalize(vec3((w1-.5)*.30+(w2-.5)*.20+(w3-.5)*.10,1.,(w2-.5)*.34+(w3-.5)*.16));
+ float w3=mix(.5,fb(uv*vec2(.38,.62)+vec2(seconds*1.15,-seconds*.7)),detail);
+ vec3 normal=normalize(vec3((w1-.5)*.22+(w2-.5)*.14+(w3-.5)*.07,1.,(w2-.5)*.24+(w3-.5)*.10));
  vec3 sunDir=normalize(mix(vec3(-.83,.55,-.35),vec3(-.23,.10,-1.),dusk));
  vec3 hv=normalize(v+sunDir);
- float spec=pow(max(dot(normal,hv),0.),240.)*2.4+pow(max(dot(normal,hv),0.),36.)*.35;
+ float spec=pow(max(dot(normal,hv),0.),260.)*2.2+pow(max(dot(normal,hv),0.),40.)*.28;
  float fres=pow(1.-max(dot(normal,v),0.),3.);
  vec2 wuv=mod(uv+16384.,32768.)-16384.;
  float lakeD=length(vec2((wuv.x+350.)/1250.,(wuv.y+3350.)/1500.));
- float depth=clamp(1.15-lakeD,0.,1.);
- vec3 c=mix(vec3(.10,.48,.52),vec3(.015,.20,.34),depth*.85+.15*w1);
- c=mix(c,mix(vec3(.45,.66,.86),vec3(.98,.55,.34),dusk),.18+.62*fres);
- c=mix(c,vec3(.16,.14,.30)+vec3(.45,.16,.05)*w1,dusk*.55);
- float foam=smoothstep(.86,.985,lakeD)*(0.5+0.5*sin(lakeD*160.-seconds*2.2+w2*9.));
- foam+=smoothstep(.72,.92,w3)*smoothstep(.80,.98,lakeD)*.6;
- c=mix(c,vec3(.96,.98,1.),clamp(foam,0.,1.)*.75);
+ float depth=clamp(1.12-lakeD,0.,1.);
+ vec3 c=mix(vec3(.13,.52,.55),vec3(.02,.26,.42),depth*.8+.12*w1);
+ c=mix(c,mix(vec3(.42,.64,.86),vec3(.98,.52,.32),dusk),.14+.58*fres);
+ c=mix(c,vec3(.10,.12,.28)+vec3(.40,.14,.05)*w1,dusk*.6);
+ float foam=smoothstep(.972,.997,lakeD)*(.30+.22*sin(seconds*1.8+w2*7.));
+ c=mix(c,vec3(.96,.98,1.),clamp(foam,0.,1.)*.55);
  c+=vec3(1.,.84,.56)*spec*(1.-dusk*.35)+dusk*vec3(1.,.45,.18)*spec*.8;
- float haze=1.-exp(-dist*.000058*exp(-cameraPosition.y/5200.));
- c=mix(c,mix(vec3(.55,.70,.88),vec3(.96,.56,.47),dusk),haze);
- gl_FragColor=vec4(pow(max(c,vec3(0.)),vec3(2.2)),1.);
+ float haze=1.-exp(-dist*.000055*exp(-cameraPosition.y/5200.));
+ c=mix(c,mix(vec3(.58,.72,.89),vec3(.96,.56,.47),dusk),haze);
+ gl_FragColor=vec4(pow(max(c,vec3(0.)),vec3(2.2)),.90);
  #include <tonemapping_fragment>
  #include <colorspace_fragment>
 }`)
+water.transparent=true;water.depthWrite=false;water.side=T.DoubleSide
 const surface=new T.Mesh(new T.PlaneGeometry(90000,90000),water)
-surface.rotation.x=-PI/2;scene.add(surface)
+surface.rotation.x=-PI/2;surface.renderOrder=3;scene.add(surface)
 const land=new T.PlaneGeometry(L,L,512,512);land.rotateX(-PI/2)
 const pos=land.attributes.position
 for(let i=0;i<pos.count;i++)pos.setY(i,height(pos.getX(i),pos.getZ(i)))
@@ -323,7 +324,7 @@ function grow(x,z){
  let X=(a+rand())*1000,Z=(b+rand())*1000,h=height(X,Z)
  if(h<16||h>680)continue
  for(let k=0;k<46;k++){
- let tx=X+(rand()+rand()-1)*150,tz=Z+(rand()+rand()-1)*150,ty=height(tx,tz),size=10+rand()*11
+ let tx=X+(rand()+rand()-1)*150,tz=Z+(rand()+rand()-1)*150,ty=height(tx,tz),size=12+rand()*13
  const wx=tx-L*Math.round(tx/L),wz=tz-L*Math.round(tz/L)
  if((abs(wx-865)<120&&abs(wz+3350)<1750)||ty<14||ty>720||abs(wx-roadAt(wz))<30)continue
  const kind=rand(),yaw=rand()*tau
@@ -358,7 +359,7 @@ function grow(x,z){
  }
  seed=treeSeed
 }
-const sun=new T.DirectionalLight(0xfffaf0,3.1);scene.add(sun,sun.target,new T.HemisphereLight(0x6ba6e8,0x3b563c,1.05))
+const sun=new T.DirectionalLight(0xfffaf0,3.1);const hemi=new T.HemisphereLight(0x6ba6e8,0x3b563c,1.05);scene.add(sun,sun.target,hemi)
 r.shadowMap.enabled=true;r.shadowMap.type=T.PCFSoftShadowMap;sun.castShadow=true;sun.shadow.mapSize.set(2048,2048)
 Object.assign(sun.shadow.camera,{left:-170,right:170,bottom:-170,top:170,near:10,far:900});sun.shadow.normalBias=.012;sun.shadow.bias=-.00025
 const craft=new T.Group();scene.add(craft)
@@ -474,7 +475,7 @@ const rotors=[]
    const y=height(x,z)
    if(y<16||y>420||abs(x-roadAt(z))<34||(abs(x-865)<150&&abs(z+3350)<900))continue
    if(abs(height(x+16,z)-y)>14||abs(height(x,z+16)-y)>14)continue
-   houses.push({x,y,z,yaw:angle+(rand()<.5?0:PI/2)+(rand()-.5)*.16,w:15+rand()*11,d:13+rand()*9,h:7.5+rand()*6})
+   houses.push({x,y,z,yaw:angle+(rand()<.5?0:PI/2)+(rand()-.5)*.16,w:20+rand()*13,d:17+rand()*11,h:10+rand()*7})
   }
  }
  const roofGeo=new T.BufferGeometry()
@@ -545,31 +546,90 @@ const rotors=[]
  }
  seed=savedSeed
 }
+// Fish, seaweed and rocks under the clear lake surface.
+const fishData=[]
+let fishBody,fishTail
+{
+ const savedSeed=seed;seed=424242
+ const COUNT=140
+ fishBody=new T.InstancedMesh(new T.SphereGeometry(1,12,9),new T.MeshStandardMaterial({roughness:.45,metalness:.25}),COUNT)
+ fishTail=new T.InstancedMesh(new T.SphereGeometry(1,8,6),new T.MeshStandardMaterial({roughness:.55}),COUNT)
+ const col=new T.Color()
+ for(let i=0;i<COUNT;i++){
+  const a=rand()*tau,r=.18+rand()*.72
+  fishData.push({cx:-350+cos(a)*r*980,cz:-3350+sin(a)*r*1180,radius:60+rand()*260,angle:rand()*tau,speed:(.05+rand()*.10)*(rand()<.5?1:-1),depth:5+rand()*24,size:1.1+rand()*2.2,phase:rand()*tau})
+  const c=col.setHSL([.07,.55,.13,.02][floor(rand()*4)],.72,.52+rand()*.18)
+  fishBody.setColorAt(i,c);fishTail.setColorAt(i,c)
+ }
+ settlements.add(fishBody,fishTail)
+ const weed=new T.InstancedMesh(new T.ConeGeometry(1.6,11,6),new T.MeshStandardMaterial({color:0x1e6b46,roughness:.9}),260)
+ const rock=new T.InstancedMesh(new T.DodecahedronGeometry(1,0),new T.MeshStandardMaterial({color:0x6d7278,roughness:.95,flatShading:true}),130)
+ const dummy=new T.Object3D();let wi=0,ri=0
+ for(let i=0;i<900&&(wi<260||ri<130);i++){
+  const a=rand()*tau,r=.55+rand()*.45,x=-350+cos(a)*r*1250,z=-3350+sin(a)*r*1500,y=height(x,z)
+  if(y>-2||y<-42)continue
+  dummy.rotation.set(0,rand()*tau,0)
+  if(wi<260&&rand()<.68){dummy.position.set(x,y+4.5,z);dummy.scale.set(1,0.7+rand(),1);dummy.updateMatrix();weed.setMatrixAt(wi++,dummy.matrix)}
+  else if(ri<130){const sc=2+rand()*5;dummy.position.set(x,y+sc*.3,z);dummy.scale.set(sc,sc*.65,sc);dummy.updateMatrix();rock.setMatrixAt(ri++,dummy.matrix)}
+ }
+ weed.count=wi;rock.count=ri
+ settlements.add(weed,rock)
+ seed=savedSeed
+}
+const fishDummy=new T.Object3D()
+function swimFish(t){
+ for(let i=0;i<fishData.length;i++){
+  const f=fishData[i],a=f.angle+t*f.speed
+  const x=f.cx+cos(a)*f.radius,z=f.cz+sin(a)*f.radius
+  const heading=Math.atan2(-sin(a)*Math.sign(f.speed),-cos(a)*Math.sign(f.speed))
+  const wag=sin(t*6+f.phase)*.35
+  fishDummy.rotation.set(0,heading+wag*.3,0)
+  fishDummy.position.set(x,-f.depth+sin(t*.7+f.phase)*1.6,z)
+  fishDummy.scale.set(f.size*.42,f.size*.55,f.size*1.9);fishDummy.updateMatrix()
+  fishBody.setMatrixAt(i,fishDummy.matrix)
+  fishDummy.position.x-=sin(heading)*f.size*2.1;fishDummy.position.z+=cos(heading)*f.size*2.1
+  fishDummy.rotation.y=heading+wag
+  fishDummy.scale.set(f.size*.14,f.size*.95,f.size*.75);fishDummy.updateMatrix()
+  fishTail.setMatrixAt(i,fishDummy.matrix)
+ }
+ fishBody.instanceMatrix.needsUpdate=true;fishTail.instanceMatrix.needsUpdate=true
+}
 // Soft shadow of the aircraft on the ground: the landing cue.
 const planeShadow=new T.Mesh(blobGeo,new T.MeshBasicMaterial({color:0x08170f,transparent:true,opacity:.4,depthWrite:false}))
 planeShadow.renderOrder=2;scene.add(planeShadow)
 // Sequential flying gates with an optional free-flight route
-const gates=[[0,980,-930],[300,1080,-2100],[40,1120,-3300],[-650,1050,-4500],[-520,950,-5600],[160,900,-6500],[560,1020,-7600],[220,1120,-8800]].map(a=>new V(...a))
+const gates=[[700,760,-4900],[150,920,-6100],[-450,1020,-7300],[-650,950,-8600],[-150,880,-9900],[420,980,-11200],[650,1080,-12600],[250,1150,-14000]].map(a=>new V(...a))
 const ring=new T.Group();scene.add(ring)
 for(const [size,opacity] of [[1.4,.97],[4,.27],[9,.1]])piece(new T.TorusGeometry(84,size,8,96),new T.MeshBasicMaterial({color:0xffdd80,transparent:true,opacity,depthWrite:false,fog:false}),0,0,0,ring)
 const keys={},joy={x:0,y:0},P=craft.position
-let landing=false,rolling=false,flaps=false,touchBoost=false,flapPressed=false,highNotice=0,camPitch=0,camYaw=0,free=false,playing=false,started=false,spd,bank,pitch,yaw,gamma,gas,gate,clock=0,notice=0,acc=0,last=0,previous=false,muted=false,audio,amp,engine,wind,view=0
+let landing=false,rolling=false,underwater=false,tookOff=false,flaps=false,touchBoost=false,flapPressed=false,highNotice=0,camPitch=0,camYaw=0,free=false,playing=false,started=false,spd,bank,pitch,yaw,gamma,gas,gate,clock=0,notice=0,acc=0,last=0,previous=false,muted=false,audio,amp,engine,wind,view=0
 function message(t,d=3){$('tip').textContent=t;notice=d}
-function reset(){P.set(0,980,0);spd=62;bank=yaw=pitch=gamma=0;gas=.62;gate=0;view=0;clock=0;notice=0;camPitch=camYaw=0;rolling=false;flaps=false;highNotice=0
- if(landing){P.set(865,315,-430);spd=47;gas=.18;flaps=true}}
+function reset(){P.set(865,33.82,-3860);spd=0;bank=yaw=pitch=gamma=0;gas=0;gate=0;view=0;clock=0;camPitch=camYaw=0;rolling=true;underwater=false;tookOff=false;flaps=landing;highNotice=0
+ message('Runway start  ·  Throttle up, build speed, then pull back to take off',9)}
 reset()
-$('light').onclick=()=>{
- const night=duskUniform.value=1-duskUniform.value
- $('light').textContent=night?'Sunset':'Daylight'
- sun.color.setHex(night?0xffac71:0xffe6c7)
- scene.fog.color.setHex(night?0xf4ac91:0xc5daf2)
+let dayMode=0
+function applyDayMode(){
+ const modes=[
+  {name:'Daylight',icon:'☀',dusk:0,sun:0xfffaf0,sunI:3.1,hemiI:1.05,fog:0xc5daf2,exp:1.12},
+  {name:'Sunset',icon:'◐',dusk:.72,sun:0xffa25e,sunI:2.3,hemiI:.72,fog:0xf2b28c,exp:1.08},
+  {name:'Night',icon:'☾',dusk:1,sun:0x9db8e8,sunI:.62,hemiI:.34,fog:0x1c2c4c,exp:1.02}
+ ]
+ const m=modes[dayMode]
+ duskUniform.value=m.dusk
+ sun.color.setHex(m.sun);sun.intensity=m.sunI;hemi.intensity=m.hemiI
+ scene.fog.color.setHex(m.fog);r.toneMappingExposure=m.exp
+ $('light').textContent=m.name;$('daynight').textContent=m.icon
+ $('daynight').title=m.name+' — tap for '+(dayMode===0?'sunset':dayMode===1?'night':'daylight')
 }
+function cycleDayMode(){dayMode=(dayMode+1)%3;applyDayMode();message(['Daylight','Sunset','Night'][dayMode],1.8)}
+$('light').onclick=cycleDayMode
+$('daynight').onclick=cycleDayMode
 $('mode').onclick=()=>{
  if(landing){landing=free=false}
  else if(free)landing=true
  else free=true
  $('mode').textContent=landing?'Landing':free?'Free flight':'Ring route'
- $('desc').textContent=landing?'Approach the lakeside runway with flaps down. Touch down gently below 220 km/h, brake with B, or roll out and take off again.':free?'No timers or gates. Explore the valley at your own pace.':'Follow eight golden rings through the valley. Cross a missed ring from either direction.'
+ $('desc').textContent=landing?'Take off from the lakeside runway, fly a circuit and land back. Flaps start down; brake with B after touchdown.':free?'Take off from the runway. No timers or gates — explore the valley, climb above the clouds, or ditch in the clear lake.':'Take off from the runway and follow eight golden rings north through the valley.'
  reset()
 }
 function initSound(){
@@ -650,17 +710,28 @@ function step(dt){
  flapPressed=flapButton
  gas=clamp(gas+dt*.55*((keys.ArrowUp?1:0)-(keys.ArrowDown?1:0)+button(7)-button(6)))
  clock+=dt
+ if(underwater){
+  yaw+=roll*dt*.55;bank+=(roll*.7-bank)*dt*2.2
+  gamma+=((liftInput*.5+.14)-gamma)*dt*1.9
+  spd=clamp(spd+dt*(gas*2.4-.085*spd),4,44)
+  P.x+=dt*spd*sin(yaw)*cos(gamma);P.y+=dt*spd*sin(gamma);P.z-=dt*spd*cos(yaw)*cos(gamma)
+  pitch+=(gamma-pitch)*dt*3
+  const bed=height(P.x,P.z)
+  if(P.y<bed+2.2){P.y=bed+2.2;gamma=max(gamma,0)}
+  if(P.y>-.6){underwater=false;if(spd>34){gamma=.14;message('Out of the water',2.5)}else{rolling=true;P.y=1.82;gamma=0;message('Floating  ·  Throttle up and pull back to take off',6)}}
+  return
+ }
  if(rolling){
-  const ground=height(P.x,P.z)
+  const ground=height(P.x,P.z),onWater=ground<0
   yaw+=roll*dt*clamp(spd/26,0,1)*.6
-  spd=clamp(spd+dt*(gas*5.4-.014*spd-(brake?6.5:gas<.08?2.4:0)),0,85)
+  spd=clamp(spd+dt*(gas*5.4-(onWater?.055:.014)*spd-(brake?6.5:gas<.08?2.4:0)),0,85)
   P.x+=dt*spd*sin(yaw);P.z-=dt*spd*cos(yaw)
-  P.y+=(max(ground,32)+1.82-P.y)*min(1,dt*9)
+  P.y+=((onWater?0:max(ground,32))+1.82-P.y)*min(1,dt*9)
   bank+=(roll*.06-bank)*dt*4
   pitch+=((.07+max(0,liftInput)*.24)-pitch)*dt*3.2
   gamma=0
-  if(spd>39&&liftInput>.32){rolling=false;gamma=.15;P.y+=1.5;message('Airborne',2)}
-  else if(!spd&&notice<1)message('Landed  ·  Throttle up and pull back to take off again',60)
+  if(spd>38&&liftInput>.30){rolling=false;tookOff=true;gamma=.15;P.y+=1.5;message('Airborne',2)}
+  else if(!spd&&notice<1)message(tookOff?'Landed  ·  Throttle up and pull back to take off again':'Throttle up (slider / ↑), build speed, then pull back',60)
   return
  }
  bank+=(roll*1.25-bank)*dt*2.9
@@ -688,12 +759,19 @@ function step(dt){
  if(P.y<=floorY){
   const descent=spd*sin(gamma)
   const ahead=height(P.x+sin(yaw)*60,P.z-cos(yaw)*60)
-  const gentle=descent>-8.5&&spd<74&&abs(bank)<.45
-  if(!over&&ground<3){reset();message('Splashdown  ·  Back above the valley');return}
-  if(gentle&&(over||abs(ahead-ground)<24)){
+  if(!over&&ground<2){
+   if(descent>-17&&spd<96){P.y=1.82;rolling=true;gamma=0;chime();message('Water landing  ·  Throttle up and pull back to take off, or dive under',7)}
+   else{underwater=true;spd*=.55;gamma*=.4;message('Underwater  ·  Pull back to swim up, watch the fish',6)}
+   return
+  }
+  if(descent>-14&&spd<90&&abs(bank)<.62&&(over||abs(ahead-ground)<48)){
    P.y=floorY;rolling=true;gamma=0;chime()
    message(over?'Touchdown  ·  B to brake, pull back to lift off again':'Field landing  ·  B to brake, pull back to lift off again',7)
    return
+  }
+  if(descent>-23&&spd<106){
+   P.y=floorY+2.5;gamma=abs(gamma)*.38+.04;spd*=.86;bank*=.6
+   message('Hard landing  ·  Bounced — flare gentler next time',4);return
   }
   reset();message('Too hard  ·  Level the wings, slow down and flare gently');return
  }
@@ -726,11 +804,11 @@ function draw(t){
  camPitch+=(pitch-camPitch)*(1-exp(-dt*4.7))
  const heading=view===2?yaw:camYaw,tilt=view===2?pitch:camPitch
  forward.set(sin(heading),0,-cos(heading));right.set(cos(heading),0,sin(heading))
- const preview=!started,d=preview?19:((cam.aspect<1?26/cam.aspect**.45:18.8)*(view===1?1.6:1))
+ const preview=!started,d=preview?16:((cam.aspect<1?17/cam.aspect**.45:11.8)*(view===1?1.7:1))
  cam.position.copy(P).addScaledVector(forward,-d*cos(tilt*.73)).addScaledVector(right,preview?-10:0)
- cam.position.y+=5.2-d*sin(tilt*.73)+.08*sin(clock*1.6)
+ cam.position.y+=3.6-d*sin(tilt*.73)+.08*sin(clock*1.6)
  const target=P.clone().addScaledVector(forward,preview?8:12).addScaledVector(right,preview?-6:0)
- target.y+=3.35+12*sin(tilt*.73)
+ target.y+=2.4+12*sin(tilt*.73)
  if(preview&&!landing&&cam.aspect<1){cam.position.copy(P).addScaledVector(forward,-38).addScaledVector(right,-12);cam.position.y+=10;target.copy(P);target.y-=2}
  craft.visible=view!==2
  if(view===2){cam.position.copy(P);target.copy(P).addScaledVector(forward,12);target.y+=12*sin(pitch)}
@@ -766,6 +844,9 @@ function draw(t){
  planeShadow.rotation.y=-yaw
  planeShadow.material.opacity=agl<220?0:clamp(.34-(agl-220)/2600,0,.34)
  planeShadow.visible=planeShadow.material.opacity>.02
+ if(P.y<0){scene.fog.density=.011;scene.fog.color.setHex(0x0b4a63)}
+ else{scene.fog.density=.000055;scene.fog.color.setHex([0xc5daf2,0xf2b28c,0x1c2c4c][dayMode])}
+ swimFish(clock)
  grow(P.x,P.z);r.render(scene,cam)
  if(playing&&!quality&&dt>.034&&clock>2&&scale>.42&&t-lastChange>2600){lastChange=t;scale*=.78;resize()}
  requestAnimationFrame(draw)
