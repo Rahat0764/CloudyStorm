@@ -8,6 +8,9 @@ An original single-player WebGL 2 flying game. Cross eight golden gates or selec
 |---|---|---|---|
 | Climb / descend | W / S | Pull back / push forward | Pull back / push forward |
 | Bank | A / D or left / right arrows | Left stick | Left stick |
+| Rudder | Q / E | ◀ ▶ (assist off) | Right stick |
+| Elevator trim (assist off) | Z / X | — | — |
+| Assist on / off | T | Menu button | — |
 | Throttle | Up / down arrows | Right slider | RT / LT |
 | Boost | Shift | BOOST button | RB |
 | Flaps | G | FLAP button | X |
@@ -20,7 +23,7 @@ An original single-player WebGL 2 flying game. Cross eight golden gates or selec
 If a controller is not recognized, press a button in the focused window. Gamepad availability depends on browser and connection. Choose Eco for lower resolution and shorter cloud draw distance. Auto adapts resolution under load.
 
 ## Lakeside update
-Choose Daylight or Sunset in the menu. Cycle Ring route → Free flight → Landing to practice a lakeside approach. Flaps start down. Keep the runway centered, aim for a gentle descent with level wings and touch down below 220 km/h. Brake with **B**, steer on the ground with the stick, and pull back at speed to take off again. Gentle field landings on flat ground work too; only hard impacts reset you.
+The time button offers a running day cycle, your real clock, or a fixed morning, noon, sunset or night. Cycle Ring route → Free flight → Landing to practice a lakeside approach. Flaps start down. Keep the runway centered, aim for a gentle descent with level wings and touch down gently. Brake with **B**, steer on the ground with the stick, and pull back at speed to take off again. Gentle field landings on flat ground work too; only hard impacts reset you.
 
 Mobile fullscreen requests a landscape orientation lock. On portrait devices that decline rotation, the game rotates its layout and remaps the touch controls. If the browser declines fullscreen itself, its own browser bars can remain visible.
 
@@ -28,4 +31,4 @@ Mobile fullscreen requests a landscape orientation lock. On portrait devices tha
 
 Use Node.js and run `npm install` followed by `npm run build`. The build combines flight.js and shell.html into index.html using esbuild and Three.js. See THREE-LICENSE.txt.
 
-Flight uses a 100 Hz point-mass model with banked lift, air density, drag, stall falloff and assisted pitch. It is designed for relaxed play. The terrain repeats every 32.768 km. Clouds are ray-marched in world space through voxel density and sunlight fields, above a broken cloud-sea deck near 2,480 m. Wind moves the cloud volumes and distorts their edges. Terrain shading includes cloud shadows, fields, a road and altitude-aware haze. Camera modes include chase, far chase and an unobstructed forward view.
+Flight uses a 100 Hz six degree of freedom rigid-body model (`physics.js`): lift, drag and side force from angle of attack and sideslip, stall and spin, ground effect, and spring-damper landing gear with tyre grip. Assist (on by default) adds stall protection, auto coordination and turbo boost; with it off you fly the raw aircraft. Wind, gusts, thermals and ridge lift move the air, and Natural weather has calm spells. `daycycle.js` drives sun, moon, sky and shadows; `scenery.js` holds the plants, windmills, smoke, balloons and birds. The terrain repeats every 32.768 km. Clouds are ray-marched in world space through voxel density and sunlight fields, above a broken cloud-sea deck near 2,480 m. Wind moves the cloud volumes and distorts their edges. Terrain shading includes cloud shadows, fields, a road and altitude-aware haze. Camera modes include chase, far chase and an unobstructed forward view.
