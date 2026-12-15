@@ -4,6 +4,7 @@ import {TIMES,skyUniforms,setHour} from './daycycle.js'
 import {canopy,pine,poplar,trunk,createLeafMaterial,createBarkMaterial,swayShadow,windUniform,createMeadow,windmill,createSmoke,createSkyLife} from './scenery.js'
 import {buildAircraft} from './aircraft.js'
 import {createPost} from './post.js'
+import {createWorld} from './world.js'
 const $=id=>document.getElementById(id),V=T.Vector3,{sin,cos,PI,abs,max,min,sqrt,exp,floor}=Math,clamp=(x,a=0,b=1)=>max(a,min(b,x)),tau=2*PI
 let seed=48576
 function rand(){seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296}
@@ -517,34 +518,12 @@ const sun=new T.DirectionalLight(0xfffaf0,3.1);const hemi=new T.HemisphereLight(
 r.shadowMap.enabled=true;r.shadowMap.type=T.PCFSoftShadowMap;sun.castShadow=true;sun.shadow.mapSize.setScalar(mobile?1536:3072)
 Object.assign(sun.shadow.camera,{left:-340,right:340,bottom:-340,top:340,near:10,far:1800});sun.shadow.normalBias=.6;sun.shadow.bias=-.0002
 const craft=new T.Group();scene.add(craft)
-function paint(color,metalness=.12,roughness=.45){return new T.MeshStandardMaterial({color,metalness,roughness,side:T.DoubleSide})}
-const red=paint(0xc6321f),trim=paint(0x253242),metal=paint(0xa5a7a5,.65)
 function piece(geo,mat,x=0,y=0,z=0,parent=craft){let o=new T.Mesh(geo,mat);o.position.set(x,y,z);o.castShadow=o.receiveShadow=true;parent.add(o);return o}
 const aircraft=buildAircraft(scene,craft)
-// Lakeshore airstrip and approach lights
-const airport=new T.Group();scene.add(airport)
-airport.position.set(865,32.18,-3350)
-const asphalt=paint(0x464b51),chalk=paint(0xfff5cf),lamp=new T.MeshBasicMaterial({color:0xffc972})
-function block(parent,m,x,y,z,a,b,c){
- const obj=piece(new T.BoxGeometry(a,b,c),m,x,y,z,parent)
- obj.castShadow=parent===craft
- return obj
-}
-block(airport,asphalt,0,0,0,58,.2,1320)
-for(let i=-10;i<=10;i++)block(airport,chalk,0,.12,i*59,1.5,.02,28)
-for(let side of [-1,1]){
- block(airport,chalk,side*27,.12,0,.6,.02,1310)
- for(let j=-4;j<=4;j++)block(airport,chalk,j*5,.13,side*632,2.7,.02,31)
- for(let j=-11;j<=11;j++)block(airport,lamp,side*30,.48,j*60,1,.8,1)
-}
-for(let j=0;j<3;j++){
- block(airport,metal,74,6,180+j*56,42,12,42)
- block(airport,red,74,12,180+j*56,44,1,44)
- block(airport,trim,52.8,5,180+j*56,.5,10,34)
-}
-// Villages with pitched roofs and lit windows, church towers and wind
-// turbines. The whole settlement pattern repeats with the terrain tile.
+// Villages with pitched roofs and lit windows, church towers, alpine airport,
+// highway traffic, sailboats and wind turbines. Repeats seamlessly every tile L.
 const settlements=new T.Group();scene.add(settlements)
+const world=createWorld({scene,settlements,height,roadAt,L})
 let windowMat,smoke
 const rotors=[]
 {
@@ -672,8 +651,11 @@ function swimFish(t){
  }
  fishBody.instanceMatrix.needsUpdate=true;fishTail.instanceMatrix.needsUpdate=true
 }
-const onRunway=(x,z)=>abs(x-865)<34&&abs(z+3350)<680
-const meadow=createMeadow(scene,height,timeUniform,(x,z)=>onRunway(x,z)||abs(x-roadAt(z))<14,!mobile)
+const onPaved=(x,z)=>{
+ const wx=x-L*Math.round(x/L),wz=z-L*Math.round(z/L)
+ return (abs(wx-865)<34&&abs(wz+3350)<680)||(wx>=890&&wx<=976&&wz>=-3354&&wz<=-3015)
+}
+const meadow=createMeadow(scene,height,timeUniform,(x,z)=>onPaved(x,z)||abs((x-L*Math.round(x/L))-roadAt(z))<14,!mobile)
 const skyLife=createSkyLife(scene)
 // Soft shadow of the aircraft on the ground: the landing cue.
 const planeShadow=new T.Mesh(blobGeo,new T.MeshBasicMaterial({color:0x08170f,transparent:true,opacity:.4,depthWrite:false}))
@@ -682,7 +664,10 @@ planeShadow.renderOrder=2;scene.add(planeShadow)
 const gates=[[700,760,-4900],[150,920,-6100],[-450,1020,-7300],[-650,950,-8600],[-150,880,-9900],[420,980,-11200],[650,1080,-12600],[250,1150,-14000]].map(a=>new V(...a))
 const ring=new T.Group();scene.add(ring)
 for(const [size,opacity] of [[1.4,.97],[4,.27],[9,.1]])piece(new T.TorusGeometry(84,size,8,96),new T.MeshBasicMaterial({color:0xffdd80,transparent:true,opacity,depthWrite:false,fog:false}),0,0,0,ring)
-const surfaceAt=(x,z)=>abs(x-865)<29&&abs(z+3350)<660?32.12:max(height(x,z),0)
+const surfaceAt=(x,z)=>{
+ const wx=x-L*Math.round(x/L),wz=z-L*Math.round(z/L)
+ return (abs(wx-865)<29&&abs(wz+3350)<660)||(wx>=892&&wx<=972&&wz>=-3350&&wz<=-3020)?32.12:max(height(x,z),0)
+}
 const atmosphere=createAtmosphere(height)
 const flight=createFlight({height,surface:surfaceAt,atmosphere})
 const keys={},joy={x:0,y:0},P=flight.pos
@@ -919,6 +904,7 @@ function draw(t){
  atmosphere.breathe(dt)
  const breeze=atmosphere.weather.wind
  windUniform.value.set(breeze*.12,breeze)
+ world.update({dt,clock,playerPos:P,windVec:flight.wind,windSpeed:breeze,night:daylight.night,dusk:skyUniforms.dusk.value})
  smoke();skyLife(clock,P.x,P.z,L);meadow(P.x,P.z,P.y-max(height(P.x,P.z),0),quality!==1)
  const groundY=height(P.x,P.z),agl=P.y-groundY
  planeShadow.position.set(P.x+agl*.55,groundY+1.6,P.z+agl*.22)
