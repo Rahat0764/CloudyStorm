@@ -1,60 +1,26 @@
-# CloudyStorm 2 — architecture
+# CloudyStorm — Modular Architecture
 
-Single-file WebGL2 game. `node build.mjs` bundles `src/main.js` (+ three 0.170) into
-`index.html` using `src/shell.html` as template (the literal `/*GAME*/` is replaced
-by the bundled script). No network requests at runtime, no image/audio assets:
-every texture, mesh and sound is generated procedurally in code.
+Single-file WebGL 2 flight simulator. `node build.mjs` bundles `src/main.js` (+ Three.js `0.170.0`) into a standalone `index.html` using `src/shell.html` as template (`/*GAME*/`), with zero external runtime assets or network calls.
 
-## World conventions (must be respected by every module)
+## World Conventions
 
-* Units: metres, seconds, radians. `Y` is up. Water level is `y = 0`.
-* Heading 0 points north = `-Z`. Forward vector for heading `h`: `(sin h, 0, -cos h)`.
-* Aircraft body axes: `+X` right wing, `+Y` up, `-Z` forward (nose). Origin = centre of gravity.
-* Terrain: `height(x, z)` (from `src/terrain.js`) repeats every `L = 32768` m.
-* Main runway: centre `(865, 32.18, -3350)`, 58 m wide, 1320 m long, along Z.
-* three.js import style: `import * as THREE from 'three'`; examples from
-  `three/examples/jsm/...`. Version 0.170 (WebGL2 only, `THREE.ColorManagement` on,
-  output sRGB, physically-correct light units).
+- **Units:** SI (`metres`, `seconds`, `radians`). `+Y` is up; water level is `y = 0`.
+- **Compass:** Heading `0` points north (`-Z`). Forward horizontal vector for heading `h`: `(sin h, 0, -cos h)`.
+- **Aircraft Body Axes:** `+X` right wing, `+Y` up, `-Z` forward (nose). Origin at centre of gravity.
+- **Seamless Tile:** `height(x, z)` and world settlements repeat every `L = 32768` m.
+- **Lakeshore Airport:** Centre `(865, 32.18, -3350)`, Runway `36/18` (`58 m × 1320 m` along `Z`), eastern paved apron & hangars.
 
-## Shared environment — `src/env.js`
+## Source Modules (`src/`)
 
-```js
-import { env, patchMaterial, ENV_GLSL } from './env.js'
-env.time      // {value: seconds}            – game clock
-env.sunDir    // {value: Vector3}            – unit vector towards sun (or moon at night)
-env.sunColor  // {value: Color}  linear
-env.zenith, env.horizon, env.ground  // {value: Color} linear sky palette
-env.night, env.dusk                  // {value: 0..1}
-env.wind      // {value: Vector3}  m/s world wind (x,z used for sway)
-env.fogDensity, env.fogHeight        // {value: number}
-patchMaterial(material)   // adds height fog + aerial perspective matching the sky.
-                          // Chains existing onBeforeCompile safely. main.js calls it
-                          // for every material in the scene, modules do not need to.
-```
-Built-in materials (`MeshStandardMaterial`, `MeshLambertMaterial`, …) with `fog:true`
-automatically get the atmosphere. Custom `ShaderMaterial`s can paste `ENV_GLSL`
-(declares the uniforms above + `vec3 skyColor(vec3 dir)` and
-`vec3 applyFog(vec3 col, vec3 worldPos)`).
-
-## Modules
-
-| file | owner | exports |
-|---|---|---|
-| `env.js` | core | shared uniforms, day cycle palette, fog patch |
-| `sky.js` | core | sky dome, stars, moon, PMREM environment map |
-| `terrain.js` | core | `height()`, GPU clipmap terrain mesh, procedural ground textures |
-| `water.js` | core | lake/sea surface |
-| `clouds.js` | core | volumetric cloud boxes + cloud deck |
-| `world.js` | core | airport, villages, wind turbines, roads |
-| `forest.js` | subagent | instanced trees with LOD |
-| `aircraft.js` | subagent | detailed procedural aircraft model + animation |
-| `physics.js` | core | 6-DoF flight model, never-crash guardian, landing assist |
-| `camera.js` | core | chase / cockpit / cinematic cameras |
-| `ui.js`, `shell.html` | subagent | menus, HUD, minimap, touch/keyboard/gamepad input |
-| `audio.js` | subagent | WebAudio engine/wind/tyre/warning synthesis |
-| `post.js` | core | MSAA HDR composer, bloom, colour grade, vignette |
-| `main.js` | core | wiring + render loop |
-
-## Quality tiers
-`quality` is an integer `0..3` = Low, Medium, High, Ultra. Modules accept it at creation
-and should scale instance counts / geometry detail / shadow casting with it.
+| Module | Responsibility |
+|---|---|
+| `src/main.js` | Scene assembly, atmospheric sky dome, dynamic PMREM sky/ground environment reflections, micro-normal PBR terrain + valley mist shader, Fresnel + downwash water shader, volumetric 3D clouds, 4-mode camera & main loop |
+| `src/physics.js` | 100 Hz 6-DoF rigid-body aerodynamics, wind/gusts/thermals/ridge lift, smooth hydraulic flaps, amphibious hydroplaning, and Never-Crash Landing Guardian |
+| `src/aircraft.js` | High-detail clearcoat STOL bush aircraft (`S2-CS1`) with procedural riveted bump textures, NACA-2412 wings, full 3D cockpit interior, articulated surfaces, strobes, landing spot, wingtip vortices & tyre smoke |
+| `src/scenery.js` | Multi-crown broadleaf trees, 7-tier drooping alpine spruces, columnar poplars, root-flared forked trunks, backlit foliage translucency & bark shaders, meadow grass, wind turbines, chimney smoke, balloons & birds |
+| `src/world.js` | Detailed Lakeshore Airport (textured runway `36/18`, ATC tower + rotating beacon/radar, arched hangars, fuel depot, parked planes, working 4-light PAPI glideslope, sequential rabbit strobes, animated windsock), two-way highway traffic & lake sailboats |
+| `src/post.js` | Custom WebGL 2 MSAA `HalfFloatType` HDR composer: dual-stage 9-tap tent bloom, screen-space crepuscular sun god-rays, underwater caustic refraction, speed dispersion, natural cinema grade & ACES Filmic tonemapping |
+| `src/hud.js` | Vector Primary Flight Display (`#pfd`: pitch ladder, bank scale, slip ball, live velocity flight-path vector `—○—`, ILS glideslope/localizer diamonds) & heading-up circular navigation radar (`#radar`) |
+| `src/audio.js` | Multi-layer procedural WebAudio synthesizer: 4-cylinder boxer piston engine harmonics + firing pulse + exhaust filter, propeller sub-thrum, slipstream wind, high-G wing buffet, ground/water roll, tyre chirp & chimes |
+| `src/daycycle.js` | Solar/lunar ephemeris, sky colour palettes, exposure & directional/hemisphere light intensities |
+| `src/shell.html` | Responsive glassmorphic UI template, HUD overlays & mobile portrait/landscape touch controls |

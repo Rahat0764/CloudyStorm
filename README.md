@@ -1,34 +1,40 @@
 # CloudyStorm · Alpine Passage
 
-An original single-player WebGL 2 flying game. Cross eight golden gates or select **Free flight** before starting. There is no time limit and no hard ceiling: climb through the cloud deck and cruise above it with the ground hidden below, up to a soft ceiling near 13,000 m. The wide valley holds villages, a road, mixed forests, wind turbines, a river and a lake, with lower mountains far to the sides.
+A self-contained WebGL 2 procedural alpine flight simulator built with Three.js (`0.170.0`). Cross eight golden valley rings, practice precision PAPI approaches in **Landing** mode, or select **Free flight** to explore an endless alpine valley with mixed forests, lakeshore airport, villages, two-way highway traffic, wind turbines, sailboats, and ray-marched volumetric clouds above a cloud-sea deck near 2,480 m.
 
-[Download the standalone game](https://github.com/Rahat0764/CloudyStorm/raw/refs/heads/main/index.html) and open the saved HTML in a WebGL 2 browser. No network requests or install step are needed in play. On Android, open the file in a browser that permits local scripts. Fullscreen requires browser support. For a local web server, run `python -m http.server 8000` and visit http://localhost:8000.
+**Never-Crash Landing Guardian:** Every descent—on the paved lakeshore runway, mountain meadows, sloped hillsides, or amphibious hydroplaning across the clear alpine lake—becomes a survivable, graded landing. Deliberate steep nose-down dives into the lake transition smoothly into underwater exploration among schools of fish.
 
-| Action | Keyboard | Touch | Standard gamepad |
+[Download the standalone game](https://github.com/Rahat0764/CloudyStorm/raw/refs/heads/main/index.html) and open `index.html` directly in any WebGL 2 browser—zero network requests or external image/audio files are used at runtime.
+
+| Action | Keyboard | Touch | Standard Gamepad |
 |---|---|---|---|
-| Climb / descend | W / S | Pull back / push forward | Pull back / push forward |
-| Bank | A / D or left / right arrows | Left stick | Left stick |
-| Rudder | Q / E | ◀ ▶ (assist off) | Right stick |
-| Elevator trim (assist off) | Z / X | — | — |
-| Assist on / off | T | Menu button | — |
-| Throttle | Up / down arrows | Right slider | RT / LT |
-| Boost | Shift | BOOST button | RB |
-| Flaps | G | FLAP button | X |
-| Brake / airbrake | B | — | LB |
-| Start / pause | P or Space | Start / pause | A or Start |
-| Camera | C | Circular view button | Y |
-| Instruments | H | Dotted circle, double tap sky to restore | |
-| Fullscreen | F | Corner icon | |
+| Climb / descend | `W` / `S` | Left stick vertical | Left stick vertical |
+| Bank left / right | `A` / `D` or `←` / `→` | Left stick horizontal | Left stick horizontal |
+| Rudder / ground steering | `Q` / `E` | `◀` `▶` (Assist Off) | — |
+| Free-look camera orbit | Drag sky (`R` reset) | Drag open sky | Right stick |
+| Elevator trim (Assist Off) | `Z` / `X` | — | — |
+| Flight Assist toggle | `T` | Menu `Assist` button | — |
+| Throttle | `↑` / `↓` | Right throttle slider | `RT` / `LT` |
+| Turbo Boost | `Shift` | `BOOST` button | `RB` |
+| Flaps (32° STOL Fowler) | `G` | `FLAP` button | `X` |
+| Wheel / airbrake | `B` | `BRAKE` button | `LB` |
+| Camera (Chase / 3D Cockpit / Wide / Wing-Strut) | `C` | `◉` button | `Y` |
+| Clean view (hide HUD) | `H` | `◌` or double-tap sky | — |
+| Start / pause | `Space`, `P`, or `Enter` | `Ⅱ` / `Resume` | `A` or `Start` |
+| Fullscreen | `F` | `⛶` button | — |
 
-If a controller is not recognized, press a button in the focused window. Gamepad availability depends on browser and connection. Choose Eco for lower resolution and shorter cloud draw distance. Auto adapts resolution under load.
+## Highlights
 
-## Lakeside update
-The time button offers a running day cycle, your real clock, or a fixed morning, noon, sunset or night. Cycle Ring route → Free flight → Landing to practice a lakeside approach. Flaps start down. Keep the runway centered, aim for a gentle descent with level wings and touch down gently. Brake with **B**, steer on the ground with the stick, and pull back at speed to take off again. Gentle field landings on flat ground work too; only hard impacts reset you.
-
-Mobile fullscreen requests a landscape orientation lock. On portrait devices that decline rotation, the game rotates its layout and remaps the touch controls. If the browser declines fullscreen itself, its own browser bars can remain visible.
+- **Bespoke Procedural STOL Bush Aircraft (`src/aircraft.js`):** Clearcoat PBR livery with riveted aluminium panel bump textures, NACA-2412 cambered wings with drooped Hoerner STOL tips, articulated Fowler flaps, ailerons, elevators, rudder, steerable tailwheel, 3-blade scimitar propeller with motion-blur disc, full 3D glass-cockpit interior with live-moving yokes & throttle, aviation xenon strobes, night landing beam, wingtip condensation vortices, and touchdown tyre smoke.
+- **Organic Alpine Forests (`src/scenery.js`):** Multi-crown broadleaf oaks, 7-tier drooping alpine spruces, spiraling Lombardy poplars, and root-flared forked trunks with wind sway, backlit solar leaf translucency, and fissured mossy bark.
+- **HDR Graphics & Atmosphere (`src/post.js`, `src/main.js`, `src/daycycle.js`):** Multisampled linear HDR pipeline with dual-stage bloom, screen-space crepuscular sun god-rays, real-time dynamic PMREM sky/ground reflections, micro-normal stratified rock & biome roughness terrain shader, height-layered valley mist, and Schlick-Fresnel lake water with aircraft downwash ripples.
+- **Living Lakeshore Airport & World (`src/world.js`):** Textured touchdown-skid runway `36/18`, paved apron & taxiways, live 4-light PAPI glideslope boxes, sequential "rabbit" approach strobes, ATC control tower with rotating beacon & radar, arched hangars, animated segmented windsock, two-way highway traffic with night headlights/taillights, and lake sailboats.
+- **Vector Aviation HUD & Multi-Layer Audio (`src/hud.js`, `src/audio.js`):** Pitch ladder, bank roll scale, live velocity flight-path vector (`—○—`), ILS localizer/glideslope diamonds, heading-up navigation radar minimap, and procedural WebAudio 4-cylinder boxer engine, blade-pass thrum, aerodynamic buffet, and tyre chirp synthesis.
 
 ## Development
 
-Use Node.js and run `npm install` followed by `npm run build`. The build combines flight.js and shell.html into index.html using esbuild and Three.js. See THREE-LICENSE.txt.
-
-Flight uses a 100 Hz six degree of freedom rigid-body model (`physics.js`): lift, drag and side force from angle of attack and sideslip, stall and spin, ground effect, and spring-damper landing gear with tyre grip. Assist (on by default) adds stall protection, auto coordination and turbo boost; with it off you fly the raw aircraft. Wind, gusts, thermals and ridge lift move the air, and Natural weather has calm spells. `daycycle.js` drives sun, moon, sky and shadows; `scenery.js` holds the plants, windmills, smoke, balloons and birds. The terrain repeats every 32.768 km. Clouds are ray-marched in world space through voxel density and sunlight fields, above a broken cloud-sea deck near 2,480 m. Wind moves the cloud volumes and distorts their edges. Terrain shading includes cloud shadows, fields, a road and altitude-aware haze. Camera modes include chase, far chase and an unobstructed forward view.
+```bash
+npm install
+npm test        # Runs headless 6-DoF never-crash & amphibious guardian verification
+npm run build   # Bundles src/main.js + Three.js into standalone index.html
+```

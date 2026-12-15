@@ -85,8 +85,8 @@ export function createFlight({height,surface,atmosphere}){
   gas:0,assist:true,
   alpha:0,beta:0,ias:0,tas:0,gload:1,stall:0,onGround:true,airborne:false,
   pitch:0,yaw:0,bank:0,gamma:0,wind:new V(),
-  elevator:0,aileron:0,rudder:0,trim:0,airTime:0,touch:false,
-  guard:0,scrape:0,scrapeCool:0,
+  elevator:0,aileron:0,rudder:0,trim:0,flapPos:0,airTime:0,touch:false,
+  guard:0,scrape:0,scrapeCool:0,agl:0,onWater:false,
  }
  function angles(){
   eu.setFromQuaternion(s.q,'YXZ');s.pitch=eu.x;s.yaw=-eu.y;s.bank=-eu.z
@@ -96,8 +96,8 @@ export function createFlight({height,surface,atmosphere}){
   s.pos.set(x,y,z)
   s.q.setFromEuler(eu.set(speed?0:.19,-heading,0,'YXZ'))
   s.vel.set(sin(heading)*speed,0,-cos(heading)*speed);s.w.set(0,0,0)
-  s.gas=speed?.6:0;s.elevator=s.aileron=s.rudder=s.trim=0;s.airTime=0;s.gload=1
-  s.onGround=!speed;s.airborne=!!speed;s.stall=s.alpha=s.beta=0;s.touch=false;s.guard=s.scrape=s.scrapeCool=0;angles()
+  s.gas=speed?.6:0;s.elevator=s.aileron=s.rudder=s.trim=s.flapPos=0;s.airTime=0;s.gload=1
+  s.onGround=!speed;s.airborne=!!speed;s.stall=s.alpha=s.beta=0;s.touch=false;s.guard=s.scrape=s.scrapeCool=0;s.onWater=false;angles()
  }
  function controls(c,dt,qbar){
   const move=(a,b,rate)=>a+clamp(b-a,-rate*dt,rate*dt)
@@ -142,19 +142,24 @@ export function createFlight({height,surface,atmosphere}){
   const qbar=.5*rho*Va*Va
   controls(c,dt,qbar)
 
-  const al=s.alpha,flap=c.flaps?1:0
-  const stallAt=.285-.02*flap
-  const sig=clamp((abs(al)-stallAt)/.09)
+  // Smooth hydraulic flap transition (prevents abrupt pitch/lift jerk on toggle)
+  const targetFlap=c.flaps?1:0
+  s.flapPos+=clamp(targetFlap-s.flapPos,-dt*1.35,dt*1.35)
+  const flap=s.flapPos
+  const al=s.alpha
+  const stallAt=.295-.015*flap
+  const sig=clamp((abs(al)-stallAt)/.095)
   s.stall=s.airborne?sig:0
-  const clLin=.28+.45*flap+5.1*al
-  const clPlate=1.1*sin(2*al)
+  const clLin=.28+.54*flap+5.15*al
+  const clPlate=1.15*sin(2*al)
   const cl=clLin*(1-sig)+clPlate*sig
-  const cdLin=.03+clLin*clLin/(PI*A.e*(A.b*A.b/A.S))
+  const cdLin=.029+clLin*clLin/(PI*A.e*(A.b*A.b/A.S))
   const ground=surface(s.pos.x,s.pos.z)
   const agl=max(s.pos.y-ground,.3)
+  s.agl=max(0,s.pos.y-ground)
   // Ground effect cuts induced drag within about one wingspan of the surface.
   const ge=(16*agl/A.b)**2,groundFactor=ge/(1+ge)
-  const cd=(.03+(cdLin-.03)*groundFactor)*(1-sig)+(.05+1.5*sin(al)**2)*sig+.05*flap+(c.brake&&s.airborne?.06:0)
+  const cd=(.029+(cdLin-.029)*groundFactor)*(1-sig)+(.05+1.5*sin(al)**2)*sig+.052*flap+(c.brake&&s.airborne?.065:0)
   const cy=-.62*s.beta
 
   force.set(0,0,0)
@@ -165,7 +170,7 @@ export function createFlight({height,surface,atmosphere}){
    if(h>.1){tmp.set(0,-airB.z/h,airB.y/h);force.addScaledVector(tmp,qbar*A.S*cl)}
    force.x+=qbar*A.S*cy
   }
-  const boost=c.boost&&s.assist
+  const boost=!!c.boost
   const lapse=s.assist?exp(-max(0,s.pos.y-6000)/4200):(rho/1.225)**1.1
   let thrust=s.gas*min(boost?A.boost:A.thrust,(boost?A.boostPower:A.power)*.8/max(forwardSpeed,1))*lapse
   if(s.pos.y>10500)thrust*=exp(-(s.pos.y-10500)/2000)
@@ -219,22 +224,28 @@ export function createFlight({height,surface,atmosphere}){
    tmp2.crossVectors(arm,tmp2).applyQuaternion(inv);moment.add(tmp2)
   }
 
-  // The aircraft never crashes: every arrival becomes a landing. Hard ones are
-  // graded, the guardian below has already absorbed most of the energy.
-  if(contacts&&s.airTime>.6)events.push({type:onWater?'splash':'touchdown',sink:hardest})
+  // The aircraft never crashes: every arrival becomes a landing. Over deep water,
+  // deliberately pushing the nose down (c.pitch < -.45) dives underwater to swim with
+  // the fish; otherwise every water arrival splashes & hydroplanes smoothly!
+  if(contacts&&s.airTime>.6){
+   if(onWater&&c.pitch<-.45&&height(s.pos.x,s.pos.z)<-1.5&&s.vel.length()>18)events.push({type:'ditch'})
+   else events.push({type:onWater?'splash':'touchdown',sink:hardest})
+  }
   s.onGround=contacts>0
+  s.onWater=contacts>0&&onWater
   if(s.onGround){s.airTime=0}else{s.airTime+=dt}
   if(s.airTime>1&&!s.airborne){s.airborne=true;events.push({type:'airborne'})}
   if(s.onGround&&s.vel.length()<30)s.airborne=false
 
-  // Airframe contacts never destroy the aircraft: the hull acts as a skid and
-  // the guardian rights the aircraft onto its wheels.
+  // Airframe contacts never destroy the aircraft: the hull acts as a skid/float and
+  // the guardian rights the aircraft onto its wheels. Over water, level landings
+  // hydroplane smoothly; only a deliberate steep nose-down dive enters underwater mode!
   let scraped=false
   for(const h of HULL){
    arm.copy(h).applyQuaternion(s.q);tmp.copy(s.pos).add(arm)
    const gy=surface(tmp.x,tmp.z),depth=gy-tmp.y
    if(depth<=0)continue
-   if(height(tmp.x,tmp.z)<0&&s.vel.length()>28){events.push({type:'ditch'});break}
+   if(height(tmp.x,tmp.z)<0&&s.vel.length()>24&&(s.pitch<-.22||c.pitch<-.35)){events.push({type:'ditch'});break}
    scraped=true
    pv.copy(s.w).applyQuaternion(s.q).cross(arm).add(s.vel)
    tmp2.set(-pv.x*900,max(0,60000*min(depth,.5)-6000*pv.y),-pv.z*900);force.add(tmp2)
