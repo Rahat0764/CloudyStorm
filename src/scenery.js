@@ -1,62 +1,283 @@
-// Hand-painted style scenery: trees, meadow, windmills, chimney smoke, balloons, birds.
+// Procedural alpine flora & living scenery: realistic multi-crown broadleaf trees,
+// tiered spruce conifers, columnar poplars, forked trunks, wind sway with sunlit
+// foliage translucency, wildflower meadows, stone windmills, chimney smoke & sky life.
 import * as T from 'three'
 import {mergeGeometries} from 'three/examples/jsm/utils/BufferGeometryUtils.js'
-const {sin,cos,PI,abs,max,min,floor}=Math,tau=PI*2
+import {skyUniforms} from './daycycle.js'
+const {sin,cos,PI,abs,max,min,floor,sqrt,pow}=Math,tau=PI*2
+const clamp=(x,a=0,b=1)=>max(a,min(b,x))
 
-// Darker underside, warm sunlit top. Multiplies the per-instance colour.
-function paintHeight(g,low,high){
- g.computeBoundingBox()
- const {min:a,max:b}=g.boundingBox,p=g.attributes.position,c=[]
- const lo=new T.Color(...low),hi=new T.Color(...high),col=new T.Color()
+// Deterministic 3D trigonometric FBM for organic foliage & bark displacement.
+function fbm3(x,y,z,seed=0){
+ const a=sin(x*2.1+y*1.7+z*2.3+seed)*cos(y*1.9-z*1.6+seed*.7)
+ const b=sin(x*4.7-y*3.9+z*4.3+seed*1.3)*.5
+ const c=cos(x*9.1+y*8.3-z*7.7+seed*2.1)*.25
+ return (a+b+c)/1.75
+}
+
+// Builds a deformed organic leaf sub-crown with outward-blended normals (fluffy
+// foliage lighting without faceted triangles) and 3D ambient occlusion vertex colours.
+function leafClump(cx,cy,cz,rx,ry,rz,detail,seed,crownRadius,hueShift=0){
+ const g=new T.IcosahedronGeometry(1,detail)
+ const p=g.attributes.position,n=g.attributes.normal
+ const cols=[],lo=new T.Color(.30,.43,.50),mid=new T.Color(.74,.86,.68),hi=new T.Color(1.48,1.38,.86),col=new T.Color()
  for(let i=0;i<p.count;i++){
-  col.copy(lo).lerp(hi,(p.getY(i)-a.y)/(b.y-a.y));c.push(col.r,col.g,col.b)
+  const ux=p.getX(i),uy=p.getY(i),uz=p.getZ(i)
+  const noise=fbm3(ux*1.45+cx,uy*1.45+cy,uz*1.45+cz,seed)
+  const billow=1+.22*noise+.08*max(0,uy)
+  // Slightly flatten undersides of leaf pads like real horizontal bough layers.
+  const sy=uy<0?ry*.76:ry*1.04
+  const vx=cx+ux*rx*billow,vy=cy+uy*sy*billow,vz=cz+uz*rz*billow
+  p.setXYZ(i,vx,vy,vz)
+  // Blend 62% crown-dome normal with 38% local clump normal for lush volume shading.
+  const domeLen=sqrt(vx*vx+vy*vy+vz*vz)||1
+  let nx=ux*.38+(vx/domeLen)*.62,ny=uy*.44+(vy/domeLen)*.56+.12,nz=uz*.38+(vz/domeLen)*.62
+  const nl=sqrt(nx*nx+ny*ny+nz*nz)||1
+  n.setXYZ(i,nx/nl,ny/nl,nz/nl)
+  // 3D ambient occlusion: bright on upper/outer crown shell, deep cool shadow inside & underneath.
+  const shell=clamp(sqrt(vx*vx+vz*vz)/max(crownRadius,.01),0,1.15)
+  const height01=clamp((vy+crownRadius*.85)/(crownRadius*1.85),0,1)
+  const localTop=clamp(uy*.5+.55,0,1)
+  const light=clamp(height01*.50+shell*.26+localTop*.30+.05*noise,0,1)
+  if(light<.48)col.copy(lo).lerp(mid,light/.48)
+  else col.copy(mid).lerp(hi,(light-.48)/.52)
+  col.r*=1+hueShift*.14;col.g*=1-abs(hueShift)*.04;col.b*=1-hueShift*.10
+  cols.push(col.r,col.g,col.b)
  }
- g.setAttribute('color',new T.Float32BufferAttribute(c,3));return g
+ g.setAttribute('color',new T.Float32BufferAttribute(cols,3))
+ return g
 }
+
+// Broadleaf oak / sycamore: asymmetric multi-bough crown with real skylight pockets
+// between lower spreading limbs and the sunlit upper dome (~1,280 tris).
 export function canopy(){
- const clumps=[[0,0,0,.82],[.55,-.18,.2,.55],[-.52,-.12,.18,.58],[.05,-.14,-.55,.56],[-.08,.52,.04,.58]]
- const g=mergeGeometries(clumps.map(([x,y,z,r])=>{
-  const s=new T.IcosahedronGeometry(r,1),p=s.attributes.position,n=s.attributes.normal
-  // Smooth normals give soft, round foliage instead of facets.
-  for(let i=0;i<p.count;i++)n.setXYZ(i,p.getX(i)/r,p.getY(i)/r,p.getZ(i)/r)
-  s.translate(x,y,z);return s
- }))
- return paintHeight(g,[.55,.68,.72],[1.45,1.35,.85])
+ const specs=[
+  // Lower spreading bough pads (wide, with skylight gaps between them)
+  [.72,-.28,.16, .54,.38,.50, 1.1,-.4],
+  [-.68,-.24,.24, .52,.37,.48, 2.3,.3],
+  [.14,-.26,-.70, .50,.36,.52, 3.7,.1],
+  [-.18,-.30,.66, .48,.35,.48, 4.9,-.2],
+  [.56,-.16,-.48, .44,.34,.44, 6.1,.5],
+  [-.54,-.18,-.44, .46,.34,.45, 7.4,-.3],
+  // Mid-crown billowing bough clusters
+  [.44,.14,.38, .52,.42,.48, 8.8,.2],
+  [-.46,.18,-.12, .54,.44,.50, 10.1,-.1],
+  [.10,.16,.52, .46,.40,.46, 11.5,.4],
+  [.32,.22,-.42, .48,.40,.46, 12.9,-.4],
+  [-.26,.12,.44, .44,.38,.44, 14.2,.1],
+  [0,.04,0, .58,.44,.58, 15.6,0],
+  // Sunlit upper crown & asymmetric leader tufts
+  [-.10,.56,.06, .56,.44,.54, 17.0,.3],
+  [.30,.48,.14, .44,.36,.42, 18.4,.6],
+  [-.32,.44,-.22, .42,.36,.42, 19.8,-.2],
+  [.04,.74,-.08, .40,.32,.38, 21.1,.5],
+ ]
+ return mergeGeometries(specs.map(([x,y,z,rx,ry,rz,s,h])=>leafClump(x,y,z,rx,ry,rz,1,s,1.08,h)))
 }
+
+// Alpine spruce / Douglas fir: 7 drooping whorled bough tiers with scalloped branch
+// arms, upturned needle tips, natural lean, and deep interior AO (~640 tris).
 export function pine(){
- const g=mergeGeometries([[1,1.3,-.25],[.8,1.2,.45],[.55,1.15,1.15]].map(([r,h,y])=>{
-  const c=new T.ConeGeometry(r,h,9);c.translate(0,y,0);return c
- }))
- return paintHeight(g,[.6,.72,.8],[1.35,1.3,.9])
+ const parts=[]
+ const tiers=[
+  // [baseY, radius, height, lobes, seed]
+  [-.50, 1.12, .62, 7, 1.2],
+  [-.16, .98,  .58, 7, 2.7],
+  [.16,  .84,  .54, 6, 4.1],
+  [.46,  .70,  .50, 6, 5.8],
+  [.75,  .56,  .46, 5, 7.3],
+  [1.02, .42,  .44, 5, 8.9],
+  [1.28, .27,  .46, 4, 10.4],
+ ]
+ const lo=new T.Color(.28,.41,.50),mid=new T.Color(.64,.82,.68),hi=new T.Color(1.42,1.36,.88),col=new T.Color()
+ tiers.forEach(([by,rad,h,lobes,seed],ti)=>{
+  const segR=16,segY=3
+  const g=new T.ConeGeometry(rad,h,segR,segY,false)
+  g.translate(0,by+h*.5,0)
+  const p=g.attributes.position, cols=[]
+  for(let i=0;i<p.count;i++){
+   let x=p.getX(i),y=p.getY(i),z=p.getZ(i)
+   const r=sqrt(x*x+z*z),a=Math.atan2(z,x)
+   const rf=clamp(r/max(rad,.001),0,1.2)
+   // Whorled spruce branch arms with jagged recesses between boughs.
+   const whorl=1+.22*sin(a*lobes+seed)+.11*cos(a*(lobes*2+1)-seed*1.7)+.07*sin(a*13+ti*2.1)
+   const nr=r*whorl*(1-.08*clamp((y-by)/h,0,1))
+   if(r>1e-4){x=cos(a)*nr;z=sin(a)*nr}
+   // Gravity droop along the branch + subtle upward curl at the needle tips.
+   const droop=-.14*pow(rf,1.5)+.06*pow(rf,3.2)+.045*sin(a*lobes+seed)*rf
+   y+=droop*h/.55
+   // Slight organic trunk curve so trees don't look machine-lathed.
+   x+=.035*sin(y*1.4+.4);z+=.025*cos(y*1.2)
+   p.setXYZ(i,x,y,z)
+  }
+  g.computeVertexNormals()
+  const n=g.attributes.normal
+  for(let i=0;i<p.count;i++){
+   const x=p.getX(i),y=p.getY(i),z=p.getZ(i)
+   const rf=clamp(sqrt(x*x+z*z)/max(rad,.01),0,1.2)
+   const tierFrac=ti/(tiers.length-1)
+   // Soften cone normals outward/upward for plush needle clusters.
+   let nx=n.getX(i)*.65+x*.35,ny=n.getY(i)*.55+.35,nz=n.getZ(i)*.65+z*.35
+   const nl=sqrt(nx*nx+ny*ny+nz*nz)||1
+   n.setXYZ(i,nx/nl,ny/nl,nz/nl)
+   const under=clamp((y-by)/h,0,1)
+   const light=clamp(rf*.46+tierFrac*.34+under*.26-.08,0,1)
+   if(light<.5)col.copy(lo).lerp(mid,light/.5)
+   else col.copy(mid).lerp(hi,(light-.5)/.5)
+   cols.push(col.r,col.g,col.b)
+  }
+  g.setAttribute('color',new T.Float32BufferAttribute(cols,3))
+  parts.push(g)
+ })
+ // Slender spire leader at top
+ const leader=new T.ConeGeometry(.13,.46,8,2)
+ leader.translate(.03,1.68,.01)
+ const lp=leader.attributes.position,lc=[]
+ for(let i=0;i<lp.count;i++){
+  const t=clamp((lp.getY(i)-1.45)/.46,0,1)
+  col.copy(mid).lerp(hi,.4+.6*t);lc.push(col.r,col.g,col.b)
+ }
+ leader.setAttribute('color',new T.Float32BufferAttribute(lc,3))
+ parts.push(leader)
+ return mergeGeometries(parts)
 }
+
+// Lombardy poplar / alpine cypress: 14 ascending flame-shaped spiraling foliage tufts
+// hugging the central trunk and tapering to a windswept spire (~1,120 tris).
 export function poplar(){
- const g=new T.IcosahedronGeometry(1,2);g.scale(.45,1.25,.45)
- return paintHeight(g,[.6,.7,.7],[1.4,1.3,.85])
+ const parts=[]
+ for(let i=0;i<14;i++){
+  const t=i/13
+  const y=-.86+t*2.12
+  // Flame silhouette: swells in lower-mid section, tapers gracefully to spire tip.
+  const env=sin(clamp(t*.88+.10,0,1)*PI)
+  const rad=.14+.34*pow(env,.75)
+  const ang=i*2.39996
+  const off=(i===0||i===13)?0:rad*.42
+  const cx=cos(ang)*off+.03*sin(y*1.6),cz=sin(ang)*off
+  const rx=rad*(.72+.12*sin(i*1.9)),ry=.30+.14*env,rz=rad*(.72+.12*cos(i*2.3))
+  parts.push(leafClump(cx,y,cz,rx,ry,rz,1,30+i*1.7,.52,(i%3-1)*.25))
+ }
+ return mergeGeometries(parts)
 }
+
+// Flared wooden trunk with root buttresses and 3 forked primary limbs reaching up
+// into the foliage crown (~132 tris). Sinks to y=-0.65 so slopes never expose gaps.
+export function trunk(){
+ const parts=[]
+ const seg=10,rings=5
+ const main=new T.CylinderGeometry(.075,.19,1.25,seg,rings,false)
+ main.translate(0,-.025,0) // spans y = -0.65 .. +0.60
+ const p=main.attributes.position
+ for(let i=0;i<p.count;i++){
+  let x=p.getX(i),y=p.getY(i),z=p.getZ(i)
+  const a=Math.atan2(z,x),r=sqrt(x*x+z*z)
+  // Root flare buttresses near ground (y < -0.25) + subtle organic trunk bend.
+  const root=max(0,(-.22-y)/.43)
+  const flute=1+root*root*(.38+.22*sin(a*4+.6))
+  const bend=.035*sin((y+.6)*2.4)
+  p.setXYZ(i,x*flute+bend,y,z*flute+.02*cos((y+.6)*2.1))
+  if(r<1e-5)p.setX(i,bend)
+ }
+ main.computeVertexNormals()
+ parts.push(main)
+ // 3 forked primary limbs splitting out from upper trunk into the leaf canopy
+ for(let b=0;b<3;b++){
+  const ang=b*tau/3+.4,tilt=.46+(b%2)*.10,len=.68
+  const limb=new T.CylinderGeometry(.028,.068,len,6,1)
+  limb.translate(0,len*.5,0)
+  limb.rotateZ(tilt)
+  limb.rotateY(ang)
+  limb.translate(.02,.44,0)
+  parts.push(limb)
+ }
+ const g=mergeGeometries(parts)
+ // Bake vertical AO + moss-at-root & canopy-shadow-at-top vertex colour onto bark.
+ const gp=g.attributes.position,cols=[]
+ const rootCol=new T.Color(.52,.56,.40),barkCol=new T.Color(1.05,.96,.88),shadeCol=new T.Color(.42,.38,.36),c=new T.Color()
+ for(let i=0;i<gp.count;i++){
+  const y=gp.getY(i)
+  if(y<-.25)c.copy(rootCol).lerp(barkCol,clamp((y+.65)/.40))
+  else c.copy(barkCol).lerp(shadeCol,clamp((y-.25)/.85)*.75)
+  cols.push(c.r,c.g,c.b)
+ }
+ g.setAttribute('color',new T.Float32BufferAttribute(cols,3))
+ return g
+}
+
 // x, z: how hard and which way the wind is blowing. Shared by every plant.
 export const windUniform={value:new T.Vector2(0,1)}
-export function swaying(material,time,strength){
+export function swaying(material,time,strength,foliageLighting=false){
  material.onBeforeCompile=sh=>{
   sh.uniforms.seconds=time;sh.uniforms.windVec=windUniform
-  sh.vertexShader='uniform float seconds;uniform vec2 windVec;\n'+sh.vertexShader.replace('#include <begin_vertex>',
+  if(foliageLighting)Object.assign(sh.uniforms,skyUniforms)
+  sh.vertexShader=(foliageLighting?'varying vec3 vLeafWorld;\n':'')+'uniform float seconds;uniform vec2 windVec;\n'+sh.vertexShader.replace('#include <begin_vertex>',
    `#include <begin_vertex>
  #ifdef USE_INSTANCING
   vec2 at=instanceMatrix[3].xz;
   float force=length(windVec);
   vec2 dir=windVec/max(force,.001);
-  // Gusts roll across the land as waves moving downwind.
+  // Gusts roll across the land as waves moving downwind + fine branch tip flutter.
   float gust=.55+.45*sin(dot(at,dir)*.035-seconds*(1.2+force*.16));
-  float flutter=sin(seconds*(2.1+force*.12)+at.x*.31+at.y*.23+position.y*2.);
-  float h=max(0.,position.y+.3);
+  float flutter=sin(seconds*(2.3+force*.14)+at.x*.31+at.y*.23+position.y*2.4+position.x*1.7);
+  float h=max(0.,position.y+.45);
   float push=(.25+force*.11)*${strength.toFixed(3)}*h;
-  vec2 bend=dir*push*(gust+.35*flutter)+vec2(-dir.y,dir.x)*push*.25*flutter;
-  // Undo the instance yaw so every plant leans the same way.
+  vec2 bend=dir*push*(gust+.35*flutter)+vec2(-dir.y,dir.x)*push*.28*flutter;
+  // Fine individual leaf shimmer on outer crown
+  transformed.y+=flutter*push*.10;
   vec2 ax=normalize(instanceMatrix[0].xz),az=normalize(instanceMatrix[2].xz);
   transformed.x+=dot(bend,ax);transformed.z+=dot(bend,az);
- #endif`)
+ #endif`+(foliageLighting?`
+ #ifdef USE_INSTANCING
+  vLeafWorld=(modelMatrix*instanceMatrix*vec4(transformed,1.)).xyz;
+ #else
+  vLeafWorld=(modelMatrix*vec4(transformed,1.)).xyz;
+ #endif`:''))
+  if(foliageLighting){
+   sh.fragmentShader=`varying vec3 vLeafWorld;
+uniform vec3 sunDir,sunCol,hor;
+uniform float dusk,night;\n`+sh.fragmentShader
+   .replace('#include <color_fragment>',`#include <color_fragment>
+  // Procedural close-range leaf cluster dapple (fades out cleanly at distance).
+  float leafDist=distance(cameraPosition,vLeafWorld);
+  float leafNear=exp(-leafDist*.0024);
+  float dapple=sin(vLeafWorld.x*3.7+vLeafWorld.y*4.3)*cos(vLeafWorld.z*3.9-vLeafWorld.y*2.9)
+              +.5*sin(vLeafWorld.x*9.3-vLeafWorld.z*8.7+vLeafWorld.y*7.1);
+  diffuseColor.rgb*=1.+.13*dapple*leafNear;`)
+   .replace('#include <opaque_fragment>',`
+  // Sunlit subsurface translucency: backlit tree crowns glow warm emerald-gold.
+  vec3 viewRay=normalize(vLeafWorld-cameraPosition);
+  float backlit=pow(max(0.,dot(viewRay,sunDir)),3.2)*smoothstep(-.05,.18,sunDir.y);
+  float outerCrown= smoothstep(.55,1.25,dot(diffuseColor.rgb,vec3(.33)));
+  outgoingLight+=diffuseColor.rgb*sunCol*vec3(.85,1.05,.42)*backlit*outerCrown*(.62+.45*dusk)*(1.-night);
+  #include <opaque_fragment>`)
+  }
  }
  return material
 }
+
+// Rich PBR foliage & bark material factories.
+export function createLeafMaterial(time,strength=.045){
+ return swaying(new T.MeshStandardMaterial({
+  color:0xffffff,vertexColors:true,roughness:.74,metalness:0,
+ }),time,strength,true)
+}
+export function createBarkMaterial(time,strength=.014){
+ const mat=swaying(new T.MeshStandardMaterial({
+  color:0x755238,vertexColors:true,roughness:.93,metalness:0,
+ }),time,strength,false)
+ const prev=mat.onBeforeCompile
+ mat.onBeforeCompile=sh=>{
+  prev(sh)
+  sh.vertexShader='varying vec3 vBarkPos;\n'+sh.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\n vBarkPos=position;')
+  sh.fragmentShader='varying vec3 vBarkPos;\n'+sh.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
+  float furrow=sin(atan(vBarkPos.z,vBarkPos.x)*14.+vBarkPos.y*9.)*.5+.5;
+  float grain=sin(vBarkPos.y*34.+furrow*3.2)*.5+.5;
+  diffuseColor.rgb*=.84+.26*furrow*.7+.10*grain;`)
+ }
+ return mat
+}
+
 // Shadows need the same bend, or they stay still while the plant moves.
 export function swayShadow(mesh,time,strength){
  mesh.customDepthMaterial=swaying(new T.MeshDepthMaterial({depthPacking:T.RGBADepthPacking,side:T.DoubleSide}),time,strength)
@@ -65,26 +286,31 @@ export function swayShadow(mesh,time,strength){
 
 // Grass tufts and wildflowers in a ring around the aircraft when flying low.
 export function createMeadow(scene,height,time,blocked,shadows){
- const blade=new T.BufferGeometry(),v=[]
- for(let i=0;i<5;i++){
-  const a=i*2.4,x=cos(a)*.45,z=sin(a)*.45,w=.16
-  v.push(x-w,0,z, x+w,0,z, x*1.7,1+.3*(i%2),z*1.7)
+ const blade=new T.BufferGeometry(),v=[],cols=[]
+ const baseC=new T.Color(.52,.66,.46),tipC=new T.Color(1.28,1.32,.78),c=new T.Color()
+ for(let i=0;i<7;i++){
+  const a=i*tau/7+.3,x=cos(a)*.38,z=sin(a)*.38,w=.13,lean=1.85+.25*(i%2),h=1+.35*((i*3)%3)/2
+  v.push(x-w*sin(a),0,z+w*cos(a), x+w*sin(a),0,z-w*cos(a), x*lean,h,z*lean)
+  cols.push(baseC.r,baseC.g,baseC.b, baseC.r,baseC.g,baseC.b, tipC.r,tipC.g,tipC.b)
  }
- // Both windings with upward normals, so neither face renders black.
- for(let i=0,n=v.length;i<n;i+=9)v.push(...v.slice(i+3,i+6),...v.slice(i,i+3),...v.slice(i+6,i+9))
+ for(let i=0,n=v.length;i<n;i+=9){
+  v.push(...v.slice(i+3,i+6),...v.slice(i,i+3),...v.slice(i+6,i+9))
+  cols.push(...cols.slice(i+3,i+6),...cols.slice(i,i+3),...cols.slice(i+6,i+9))
+ }
  blade.setAttribute('position',new T.Float32BufferAttribute(v,3))
  blade.setAttribute('normal',new T.Float32BufferAttribute(v.map((_,i)=>i%3===1?1:0),3))
- const GRASS=5200,FLOWER=1400
- const grass=new T.InstancedMesh(blade,swaying(new T.MeshLambertMaterial(),time,.3),GRASS)
- const flowers=new T.InstancedMesh(new T.OctahedronGeometry(1,0),swaying(new T.MeshLambertMaterial(),time,.25),FLOWER)
+ blade.setAttribute('color',new T.Float32BufferAttribute(cols,3))
+ const GRASS=6000,FLOWER=1600
+ const grass=new T.InstancedMesh(blade,swaying(new T.MeshLambertMaterial({vertexColors:true}),time,.32),GRASS)
+ const flowers=new T.InstancedMesh(new T.DodecahedronGeometry(1,0),swaying(new T.MeshLambertMaterial(),time,.26),FLOWER)
  grass.frustumCulled=flowers.frustumCulled=false;grass.receiveShadow=true
- if(shadows)swayShadow(grass,time,.3)
+ if(shadows)swayShadow(grass,time,.32)
  scene.add(grass,flowers)
  const CELL=40,R=6,d=new T.Object3D(),col=new T.Color()
- const petals=[0xfff6e0,0xffd84d,0xff8fa3,0xb9a2ff,0xff7043]
+ const petals=[0xfff6e0,0xffd84d,0xff8fa3,0xb9a2ff,0xff7043,0x7fd8ff]
  let last=''
  return (x,z,agl,enabled)=>{
-  grass.visible=flowers.visible=enabled&&agl<170
+  grass.visible=flowers.visible=enabled&&agl<185
   if(!grass.visible)return
   const cx=floor(x/CELL),cz=floor(z/CELL),key=cx+','+cz
   if(key===last)return
@@ -96,17 +322,17 @@ export function createMeadow(scene,height,time,blocked,shadows){
    for(let k=0;k<6;k++){
     const px=(a+rnd())*CELL,pz=(b+rnd())*CELL,h=height(px,pz)
     if(h<8||h>430||blocked(px,pz))continue
-    const meadow=rnd()<.3
-    for(let j=0;j<6&&g<GRASS;j++){
-     const tx=px+(rnd()-.5)*13,tz=pz+(rnd()-.5)*13,size=.8+rnd()*1.1
-     d.position.set(tx,height(tx,tz)-.1,tz);d.rotation.set(0,rnd()*tau,0);d.scale.set(size,size,size);d.updateMatrix()
-     grass.setMatrixAt(g,d.matrix);grass.setColorAt(g++,col.setHSL(.23+rnd()*.06,.55,.42+rnd()*.14))
+    const meadow=rnd()<.34
+    for(let j=0;j<7&&g<GRASS;j++){
+     const tx=px+(rnd()-.5)*14,tz=pz+(rnd()-.5)*14,size=.8+rnd()*1.15
+     d.position.set(tx,height(tx,tz)-.08,tz);d.rotation.set(0,rnd()*tau,0);d.scale.set(size,size*(.85+rnd()*.35),size);d.updateMatrix()
+     grass.setMatrixAt(g,d.matrix);grass.setColorAt(g++,col.setHSL(.23+rnd()*.07,.54,.38+rnd()*.14))
     }
     if(!meadow)continue
     const hue=petals[floor(rnd()*petals.length)]
     for(let j=0;j<8&&f<FLOWER;j++){
      const tx=px+(rnd()-.5)*11,tz=pz+(rnd()-.5)*11
-     d.position.set(tx,height(tx,tz)+1+rnd()*.5,tz);d.scale.set(.28,.2,.28);d.updateMatrix()
+     d.position.set(tx,height(tx,tz)+1+rnd()*.55,tz);d.scale.set(.30,.20,.30);d.updateMatrix()
      flowers.setMatrixAt(f,d.matrix);flowers.setColorAt(f++,col.setHex(hue))
     }
    }
@@ -119,21 +345,22 @@ export function createMeadow(scene,height,time,blocked,shadows){
 
 export function windmill(x,y,z){
  const group=new T.Group();group.position.set(x,y-2,z)
- const mat=(color,flat)=>new T.MeshStandardMaterial({color,roughness:.9,flatShading:!!flat})
- const stone=mat(0xf4e6c8),red=mat(0xb5482f,true),wood=mat(0x6b4a32),cloth=mat(0xfff3d8)
+ const mat=(color,flat,rough=.88)=>new T.MeshStandardMaterial({color,roughness:rough,flatShading:!!flat})
+ const stone=mat(0xf2e4c6),red=mat(0xb8462c,true,.76),wood=mat(0x63432c),cloth=mat(0xfff5de,false,.92)
  const add=(geo,m,px,py,pz,parent=group)=>{const o=new T.Mesh(geo,m);o.position.set(px,py,pz);o.castShadow=o.receiveShadow=true;parent.add(o);return o}
- add(new T.CylinderGeometry(9,15,54,12),stone,0,27,0)
- add(new T.CylinderGeometry(15.6,16.4,6,12),mat(0xa89a86),0,3,0)
- add(new T.ConeGeometry(12,17,12),red,0,62,0)
- add(new T.BoxGeometry(5,9,1),wood,0,10,-14)
- for(const py of [22,38])add(new T.BoxGeometry(3,4,1),mat(0x2f4a5c),0,py,-13.4+py*.11)
+ add(new T.CylinderGeometry(9,15,54,16),stone,0,27,0)
+ add(new T.CylinderGeometry(15.6,16.4,6,16),mat(0x9e907c),0,3,0)
+ add(new T.CylinderGeometry(10.8,10.8,2.2,16),wood,0,54.5,0)
+ add(new T.ConeGeometry(12.2,17.5,16),red,0,62.5,0)
+ add(new T.BoxGeometry(5,9,1.2),wood,0,10,-14)
+ for(const py of [22,38])add(new T.BoxGeometry(3.2,4.2,1),mat(0x284356,false,.35),0,py,-13.4+py*.11)
  const rotor=new T.Group();rotor.position.set(0,52,-14);group.add(rotor)
- add(new T.CylinderGeometry(2,2,6,10),wood,0,0,1,rotor).rotation.x=PI/2
+ add(new T.CylinderGeometry(2.1,2.1,6.4,12),wood,0,0,1,rotor).rotation.x=PI/2
  for(let b=0;b<4;b++){
   const arm=new T.Group();arm.rotation.z=b*PI/2;rotor.add(arm)
-  add(new T.BoxGeometry(1.1,42,.8),wood,0,21,-2,arm)
-  add(new T.BoxGeometry(9,30,.3),cloth,5,25,-2,arm)
-  for(let k=0;k<6;k++)add(new T.BoxGeometry(9.6,.5,.6),wood,5,11+k*5.8,-2.1,arm)
+  add(new T.BoxGeometry(1.1,42,.85),wood,0,21,-2,arm)
+  add(new T.BoxGeometry(9.2,30,.28),cloth,5.1,25,-2,arm)
+  for(let k=0;k<6;k++)add(new T.BoxGeometry(9.8,.5,.6),wood,5.1,11+k*5.8,-2.1,arm)
  }
  return {group,rotor}
 }
@@ -160,12 +387,13 @@ export function createSmoke(parent,sources,time){
 export function createSkyLife(scene){
  const balloons=[]
  const hues=[[0xe4572e,0xfff1c9],[0x2e86ab,0xfff1c9],[0xf2a541,0x7a3e65],[0x4f9d69,0xf7e1a0]]
+ const burnerMat=new T.MeshBasicMaterial({color:0xffaa38})
  ;[[300,260,-4300],[1700,420,-5600],[-900,520,-2300],[1500,330,-1500]].forEach(([x,y,z],i)=>{
-  const g=new T.Group(),geo=new T.SphereGeometry(19,24,18).toNonIndexed()
+  const g=new T.Group(),geo=new T.SphereGeometry(19,28,20).toNonIndexed()
   const p=geo.attributes.position,c=[],a=new T.Color(hues[i][0]),b=new T.Color(hues[i][1])
   for(let k=0;k<p.count;k+=3){
    const mx=(p.getX(k)+p.getX(k+1)+p.getX(k+2))/3,mz=(p.getZ(k)+p.getZ(k+1)+p.getZ(k+2))/3
-   const col=floor((Math.atan2(mz,mx)+PI)/tau*12)%2?a:b
+   const col=floor((Math.atan2(mz,mx)+PI)/tau*14)%2?a:b
    for(let j=0;j<3;j++){
     const yy=p.getY(k+j)
     if(yy<0){const f=1-.6*(yy/19)**2;p.setX(k+j,p.getX(k+j)*f);p.setZ(k+j,p.getZ(k+j)*f);p.setY(k+j,yy*1.3)}
@@ -173,13 +401,19 @@ export function createSkyLife(scene){
    }
   }
   geo.setAttribute('color',new T.Float32BufferAttribute(c,3));geo.computeVertexNormals()
-  const bag=new T.Mesh(geo,new T.MeshStandardMaterial({vertexColors:true,roughness:.75}))
-  const basket=new T.Mesh(new T.BoxGeometry(6,5,6),new T.MeshStandardMaterial({color:0x7a5230}))
-  basket.position.y=-33;g.add(bag,basket);scene.add(g);balloons.push({g,x,y,z})
+  const bag=new T.Mesh(geo,new T.MeshStandardMaterial({vertexColors:true,roughness:.7}))
+  const basket=new T.Mesh(new T.BoxGeometry(6,5,6),new T.MeshStandardMaterial({color:0x7a5230,roughness:.9}))
+  const burner=new T.Mesh(new T.SphereGeometry(1.4,10,8),burnerMat)
+  basket.position.y=-33;burner.position.y=-26.5;g.add(bag,burner,basket);scene.add(g);balloons.push({g,burner,x,y,z})
  })
  const wing=new T.BufferGeometry()
- wing.setAttribute('position',new T.Float32BufferAttribute([0,0,-.6, 0,0,.6, 2.4,0,.2],3))
- const birdMat=new T.MeshBasicMaterial({color:0xf7f7f2,side:T.DoubleSide})
+ wing.setAttribute('position',new T.Float32BufferAttribute([
+  0,0,-.65, 0,0,.55, 1.35,.12,-.10,
+  1.35,.12,-.10, 0,0,.55, 1.20,.08,.45,
+  1.35,.12,-.10, 1.20,.08,.45, 2.75,-.06,.35
+ ],3))
+ wing.computeVertexNormals()
+ const birdMat=new T.MeshStandardMaterial({color:0xf7f7f2,roughness:.7,side:T.DoubleSide})
  const birds=[...Array(36)].map((_,i)=>{
   const g=new T.Group(),l=new T.Mesh(wing,birdMat),r=new T.Mesh(wing,birdMat)
   r.scale.x=-1;g.add(l,r);scene.add(g)
@@ -188,14 +422,17 @@ export function createSkyLife(scene){
  const homes=[[865,170,-4700],[-300,120,-3300],[1500,230,-1800]]
  return (t,px,pz,L)=>{
   const wrap=(v,c)=>v-L*Math.round((v-c)/L)
-  for(const b of balloons)b.g.position.set(wrap(b.x+sin(t*.02+b.z)*120,px),b.y+sin(t*.23+b.x)*9,wrap(b.z,pz))
+  for(const [i,b] of balloons.entries()){
+   b.g.position.set(wrap(b.x+sin(t*.02+b.z)*120,px),b.y+sin(t*.23+b.x)*9,wrap(b.z,pz))
+   b.burner.visible=sin(t*1.7+i*2.1)>.35
+  }
   for(const b of birds){
    const [x,y,z]=homes[b.flock],a=t*.11*(b.flock%2?-1:1)+b.flock*2
    const lag=b.n*.035,side=(b.n%2?1:-1)*((b.n+1)>>1)*5
    const rad=260+side
    b.g.position.set(wrap(x+cos(a-lag*(b.flock%2?-1:1))*rad,px),y+sin(t*.5+b.n)*3,wrap(z+sin(a-lag*(b.flock%2?-1:1))*rad,pz))
    b.g.rotation.y=b.flock%2?PI-a:-a
-   const flap=sin(t*7+b.n*1.3)*.55
+   const flap=sin(t*7+b.n*1.3)*.52
    b.l.rotation.z=flap;b.r.rotation.z=-flap
   }
  }

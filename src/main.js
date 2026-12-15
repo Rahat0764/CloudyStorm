@@ -1,7 +1,8 @@
 import * as T from 'three'
 import {createFlight,createAtmosphere} from './physics.js'
 import {TIMES,skyUniforms,setHour} from './daycycle.js'
-import {canopy,pine,poplar,swaying,swayShadow,windUniform,createMeadow,windmill,createSmoke,createSkyLife} from './scenery.js'
+import {canopy,pine,poplar,trunk,createLeafMaterial,createBarkMaterial,swayShadow,windUniform,createMeadow,windmill,createSmoke,createSkyLife} from './scenery.js'
+import {buildAircraft} from './aircraft.js'
 const $=id=>document.getElementById(id),V=T.Vector3,{sin,cos,PI,abs,max,min,sqrt,exp,floor}=Math,clamp=(x,a=0,b=1)=>max(a,min(b,x)),tau=2*PI
 let seed=48576
 function rand(){seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296}
@@ -292,18 +293,20 @@ const deck=new T.Mesh(new T.PlaneGeometry(110000,110000),deckMat)
 deck.rotation.x=-PI/2;deck.position.y=2480;deck.renderOrder=4;scene.add(deck)
 // Stream groves around the aircraft: pines, round broadleaf and poplars,
 // each with a soft ground shadow so they sit on the terrain.
-const leafMat=swaying(new T.MeshLambertMaterial({color:0xffffff,vertexColors:true}),timeUniform,.045)
-const trunkMat=new T.MeshStandardMaterial({color:0x6b4a32,roughness:.95})
+const leafMat=createLeafMaterial(timeUniform,.045)
+const trunkMat=createBarkMaterial(timeUniform,.014)
 const blobMat=new T.MeshBasicMaterial({color:0x0a1c14,transparent:true,opacity:.30,depthWrite:false})
 const blobGeo=new T.CircleGeometry(1,20);blobGeo.rotateX(-PI/2)
+const pineGeo=pine(),leafGeo=canopy(),poplarGeo=poplar(),trunkGeo=trunk()
 let forest=[],treeSeed=seed
 for(let j=0;j<25;j++){
- const pineMesh=new T.InstancedMesh(pine(),leafMat,620)
- const leafMesh=new T.InstancedMesh(canopy(),leafMat,620)
- const poplarMesh=new T.InstancedMesh(poplar(),leafMat,320)
- const trunkMesh=new T.InstancedMesh(new T.CylinderGeometry(.09,.15,1,6),trunkMat,940)
+ const pineMesh=new T.InstancedMesh(pineGeo,leafMat,620)
+ const leafMesh=new T.InstancedMesh(leafGeo,leafMat,620)
+ const poplarMesh=new T.InstancedMesh(poplarGeo,leafMat,320)
+ const trunkMesh=new T.InstancedMesh(trunkGeo,trunkMat,1560)
  for(const o of [pineMesh,leafMesh,poplarMesh])swayShadow(o,timeUniform,.045)
- pineMesh.receiveShadow=leafMesh.receiveShadow=true
+ pineMesh.receiveShadow=leafMesh.receiveShadow=poplarMesh.receiveShadow=trunkMesh.receiveShadow=true
+ trunkMesh.castShadow=true
  for(const o of [pineMesh,leafMesh,poplarMesh,trunkMesh])scene.add(o)
  forest.push({pineMesh,leafMesh,poplarMesh,trunkMesh})
 }
@@ -331,23 +334,25 @@ function grow(x,z){
  const kind=rand(),yaw=rand()*tau
  tree.rotation.set(0,yaw,0)
  if(kind<.42+ty/1600){
-  if(counts.pineMesh>=620)continue
-  tree.position.set(tx,ty+size*.42,tz);tree.scale.set(size*.34,size*.62,size*.34);tree.updateMatrix()
-  slot.pineMesh.setMatrixAt(counts.pineMesh,tree.matrix)
-  slot.pineMesh.setColorAt(counts.pineMesh++,leaf.setHSL(.36+(rand()-.5)*.06,.48+rand()*.14,.23+rand()*.10))
- }else if(kind<.86){
-  if(counts.leafMesh>=620||counts.trunkMesh>=940)continue
-  tree.position.set(tx,ty+size*.16,tz);tree.scale.set(size*.10,size*.34,size*.10);tree.updateMatrix()
+  if(counts.pineMesh>=620||counts.trunkMesh>=1560)continue
+  tree.position.set(tx,ty+size*.12,tz);tree.scale.set(size*.085,size*.26,size*.085);tree.updateMatrix()
   slot.trunkMesh.setMatrixAt(counts.trunkMesh++,tree.matrix)
-  tree.position.set(tx,ty+size*.68,tz);tree.scale.set(size*.44,size*.46,size*.44);tree.updateMatrix()
+  tree.position.set(tx,ty+size*.45,tz);tree.scale.set(size*.33,size*.60,size*.33);tree.updateMatrix()
+  slot.pineMesh.setMatrixAt(counts.pineMesh,tree.matrix)
+  slot.pineMesh.setColorAt(counts.pineMesh++,leaf.setHSL(.36+(rand()-.5)*.06,.48+rand()*.14,.24+rand()*.10))
+ }else if(kind<.86){
+  if(counts.leafMesh>=620||counts.trunkMesh>=1560)continue
+  tree.position.set(tx,ty+size*.17,tz);tree.scale.set(size*.11,size*.36,size*.11);tree.updateMatrix()
+  slot.trunkMesh.setMatrixAt(counts.trunkMesh++,tree.matrix)
+  tree.position.set(tx,ty+size*.68,tz);tree.scale.set(size*.43,size*.45,size*.43);tree.updateMatrix()
   slot.leafMesh.setMatrixAt(counts.leafMesh,tree.matrix)
-  if(rand()<.04)slot.leafMesh.setColorAt(counts.leafMesh++,leaf.setHSL(.04+rand()*.09,.72,.48+rand()*.10))
+  if(rand()<.05)slot.leafMesh.setColorAt(counts.leafMesh++,leaf.setHSL(.04+rand()*.09,.72,.48+rand()*.10))
   else slot.leafMesh.setColorAt(counts.leafMesh++,leaf.setHSL(.26+(rand()-.5)*.09,.55+rand()*.16,.31+rand()*.13))
  }else{
-  if(counts.poplarMesh>=320||counts.trunkMesh>=940)continue
-  tree.position.set(tx,ty+size*.14,tz);tree.scale.set(size*.08,size*.30,size*.08);tree.updateMatrix()
+  if(counts.poplarMesh>=320||counts.trunkMesh>=1560)continue
+  tree.position.set(tx,ty+size*.15,tz);tree.scale.set(size*.085,size*.32,size*.085);tree.updateMatrix()
   slot.trunkMesh.setMatrixAt(counts.trunkMesh++,tree.matrix)
-  tree.position.set(tx,ty+size*.78,tz);tree.scale.set(size*.36,size*.72,size*.36);tree.updateMatrix()
+  tree.position.set(tx,ty+size*.78,tz);tree.scale.set(size*.36,size*.68,size*.36);tree.updateMatrix()
   slot.poplarMesh.setMatrixAt(counts.poplarMesh,tree.matrix)
   slot.poplarMesh.setColorAt(counts.poplarMesh++,leaf.setHSL(.24+(rand()-.5)*.05,.56+rand()*.14,.33+rand()*.10))
  }
@@ -365,80 +370,9 @@ r.shadowMap.enabled=true;r.shadowMap.type=T.PCFSoftShadowMap;sun.castShadow=true
 Object.assign(sun.shadow.camera,{left:-340,right:340,bottom:-340,top:340,near:10,far:1800});sun.shadow.normalBias=.6;sun.shadow.bias=-.0002
 const craft=new T.Group();scene.add(craft)
 function paint(color,metalness=.12,roughness=.45){return new T.MeshStandardMaterial({color,metalness,roughness,side:T.DoubleSide})}
-const red=paint(0xc6321f),white=paint(0xffedc5),trim=paint(0x253242),black=paint(0x161a20),metal=paint(0xa5a7a5,.65),glass=paint(0x244764,.47,.16)
+const red=paint(0xc6321f),trim=paint(0x253242),metal=paint(0xa5a7a5,.65)
 function piece(geo,mat,x=0,y=0,z=0,parent=craft){let o=new T.Mesh(geo,mat);o.position.set(x,y,z);o.castShadow=o.receiveShadow=true;parent.add(o);return o}
-function ball(m,x,y,z,a,b,c,p){const o=piece(new T.SphereGeometry(1,24,16),m,x,y,z,p);o.scale.set(a,b,c);return o}
-function rod(m,a,b,r){const u=new V(...a),v=new V(...b),d=v.clone().sub(u),o=piece(new T.CylinderGeometry(r,r,d.length(),12),m,...u.lerp(v,.5).toArray());o.quaternion.setFromUnitVectors(new V(0,1,0),d.normalize());return o}
-function loft(rows,material,axis=0){
- let pts=[],idx=[],g=new T.BufferGeometry(),s=40
- for(let [z,x,y,h] of rows)for(let i=0;i<s;i++){
- let a=i*tau/s
- if(axis)pts.push(z,h+y*sin(a)*(1-.33*cos(a)),x*cos(a))
- else pts.push(x*cos(a),h+y*sin(a),z)}
- for(let i=0;i<rows.length-1;i++)for(let j=0;j<s;j++){
- let a=i*s+j,b=i*s+(j+1)%s;idx.push(a,b,a+s,a+s,b,b+s)}
- g.setAttribute('position',new T.Float32BufferAttribute(pts,3));g.setIndex(idx);g.computeVertexNormals();return piece(g,material)
-}
-loft([[-2.22,.4,.4,0],[-1.7,.5,.48,0],[-.8,.55,.56,0],[.6,.54,.57,0],[1.55,.4,.43,.03],[4.24,.105,.135,.16],[4.38,0,0,.17]],white)
-ball(red,0,0,-1.99,.52,.5,.48)
-ball(glass,0,.41,-.07,.508,.66,1.19)
-ball(red,0,.31,1.58,.375,.23,1.28).rotation.x=.127
-for(let side of [-1,1]){
- let wing=loft([[0,.81,.125,.91],[3.9,.78,.112,1.09],[5,.65,.082,1.16],[5.33,.48,.067,1.18],[5.52,.025,.008,1.19]],white,1);wing.scale.x=side;wing.position.z=-.18
- let tip=loft([[4.68,.709,.101,1.138],[5,.665,.09,1.16],[5.33,.49,.073,1.18],[5.54,.02,.007,1.19]],red,1);tip.scale.x=side;tip.position.z=-.18
- for(let j=1;j<9;j++){let x=j*.5;rod(white,[side*x,1.038+x*.045,-.37],[side*x,1.001+x*.045,.34],.009)}
- rod(trim,[side*.63,.98,.38],[side*4.8,1.187,.33],.009)
- for(let z of [-.68,.32])rod(trim,[side*.4,-.36,-.45],[side*3.52,1.05,z],.034)
- for(let z of [-.76,.54])rod(white,[side*.451,.14,z],[side*.4,.96,z*.81],.037)
- rod(red,[side*.49,.06,.05],[side*.095,.16,4.22],.053)
- rod(trim,[side*.36,-.3,.1],[side*.99,-1.13,-.81],.058)
- rod(red,[side*.36,-.3,-1.12],[side*.99,-1.13,-.81],.073)
- const x=.996*side
- piece(new T.TorusGeometry(.256,.114,14,32),black,x,-1.13,-.81).rotation.y=PI/2
- rod(metal,[x-.12,-1.13,-.81],[x+.12,-1.13,-.81],.161)
- ball(red,x+.125*side,-1.13,-.81,.04,.111,.111)
- ball(white,side*.73,.19,3.64,1.28,.066,.61)
- ball(red,side*1.73,.191,3.64,.3,.054,.406)
- rod(trim,[side*.28,-.16,2.34],[side*1.39,.18,3.53],.016)
- const light=new T.MeshBasicMaterial({color:side<0?0xff4331:0x6affbb})
- ball(light,side*5.527,1.19,-.18,.056,.045,.065)
-}
-ball(red,0,.67,3.83,.065,.93,.53).rotation.x=.29
-ball(white,0,.77,3.85,.069,.089,.549).rotation.x=.26
-rod(trim,[0,0,3.85],[0,-.31,4.06],.029);ball(black,0,-.35,4.08,.07,.16,.16)
-const prop=new T.Group();craft.add(prop);prop.position.z=-2.44
-ball(metal,0,0,-2.46,.15,.15,.21)
-for(let j of [-1,1])ball(black,0,.64*j,0,.078,.61,.03,prop)
-piece(new T.CircleGeometry(1.24,64),new T.MeshBasicMaterial({color:0xeeeeee,transparent:true,opacity:.075,side:T.DoubleSide}),0,0,-2.45).castShadow=false
-// Painted wing bands, control surfaces, windscreen trim and registration.
-const gold=paint(0xe5ab5c,.4),navy=paint(0x10314c,.25)
-const reg=document.createElement('canvas');reg.width=512;reg.height=112
-const ink=reg.getContext('2d');ink.fillStyle='#152b42';ink.font='bold 100px sans-serif';ink.textAlign='center';ink.fillText('S2-CS1',256,92)
-const logo=new T.CanvasTexture(reg);logo.colorSpace=T.SRGBColorSpace
-const decal=piece(new T.PlaneGeometry(1.95,.45),new T.MeshBasicMaterial({map:logo,transparent:true,alphaTest:.4}),-2.54,1.162,-.17)
-decal.rotation.order='ZXY';decal.rotation.x=-PI/2;decal.rotation.z=-.046;decal.castShadow=false
-const controls=[]
-for(let side of [-1,1]){
- for(const [x,len,m] of [[4.23,.24,navy],[4.51,.07,gold],[4.03,.05,red]]){
- const band=loft([[x,.776,.12,.91+x*.046],[x+len,.765,.12,.91+(x+len)*.046]],m,1)
- band.scale.x=side;band.position.z=-.18
- }
- const flap=block(craft,red,side*3.45,1.061,.525,2.45,.048,.166)
- flap.rotation.z=.045*side;controls.push(flap)
- rod(gold,[side*.55,.09,.35],[side*.11,.24,4.17],.027)
- rod(navy,[side*.476,.27,-.18],[side*.46,.92,-.18],.026)
- rod(navy,[side*.465,.28,.63],[side*.455,.91,.45],.036)
- rod(metal,[side*.53,.12,-.78],[side*.53,.16,.57],.024)
- rod(metal,[side*.56,.17,.18],[side*.56,.17,.34],.022)
- rod(black,[side*.23,-.32,-1.93],[side*.32,-.59,-1.52],.066)
- rod(navy,[side*.14,.23,3.98],[side*1.63,.23,3.94],.017)
- ball(navy,side*1.49,.206,3.63,.087,.055,.477)
-}
-rod(metal,[0,.49,1.48],[0,1.18,1.78],.018)
-rod(trim,[0,1.18,1.78],[0,1.47,4.08],.005)
-ball(navy,0,1.17,3.983,.071,.108,.464).rotation.x=.3
-ball(gold,0,1.005,3.92,.072,.042,.506).rotation.x=.3
-const beacon=ball(new T.MeshBasicMaterial({color:0xff3210}),0,1.55,4.1,.05,.054,.05)
+const aircraft=buildAircraft(scene,craft)
 // Lakeshore airstrip and approach lights
 const airport=new T.Group();scene.add(airport)
 airport.position.set(865,32.18,-3350)
@@ -760,7 +694,7 @@ function step(dt){
   if(e.type==='ditch'){dive();return}
   if(e.type==='scrape')message('Belly skid  ·  Guardian rights the aircraft, throttle up to taxi',4)
   if(e.type==='airborne'){tookOff=true;message('Airborne',2)}
-  if(e.type==='touchdown'){chime();message(e.sink<1.6?'Butter landing!':e.sink<3.5?'Good landing  ·  B to brake':e.sink<7?'Firm landing  ·  flare a little earlier':'Guardian landing  ·  sink rate absorbed, try a gentler approach',4)}
+  if(e.type==='touchdown'){chime();aircraft.spawnTouchdownSmoke(flight.vel);message(e.sink<1.6?'Butter landing!':e.sink<3.5?'Good landing  ·  B to brake':e.sink<7?'Firm landing  ·  flare a little earlier':'Guardian landing  ·  sink rate absorbed, try a gentler approach',4)}
   if(e.type==='splash'){chime();message('Water landing  ·  Throttle up and pull back to take off',5)}
  }
  if(prevY<2700&&P.y>=2700&&clock-highNotice>25){highNotice=clock;message('Above the clouds  ·  the ground is hidden below',4)}
@@ -793,8 +727,8 @@ function draw(t){
  }
  const wantFov=baseFov+(playing?clamp((spd-72)/7,0,15):0)
  if(abs(cam.fov-wantFov)>.05){cam.fov+=(wantFov-cam.fov)*min(1,dt*2.2);cam.updateProjectionMatrix()}
- craft.position.copy(P);if(underwater)craft.rotation.set(pitch,-yaw,-bank,'YXZ');else craft.quaternion.copy(flight.q);prop.rotation.z+=playing?dt*(21+gas*17):0
- controls[0].rotation.x=flight.aileron*.45;controls[1].rotation.x=-flight.aileron*.45;beacon.visible=clock%1.4<.16
+ craft.position.copy(P);if(underwater)craft.rotation.set(pitch,-yaw,-bank,'YXZ');else craft.quaternion.copy(flight.q)
+ aircraft.animate({dt,clock,playing,gas,elevator:flight.elevator,aileron:flight.aileron,rudder:flight.rudder,flapsDown:flaps,gload:flight.gload,ias:flight.ias,night:daylight.night,dusk:skyUniforms.dusk.value,agl:P.y-max(height(P.x,P.z),0),underwater})
  camYaw+=Math.atan2(sin(yaw-camYaw),cos(yaw-camYaw))*(1-exp(-dt*5.2))
  camPitch+=(clamp(pitch,-1.2,1.2)-camPitch)*(1-exp(-dt*4.7))
  const heading=view===2?yaw:camYaw,tilt=view===2?pitch:camPitch
