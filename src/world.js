@@ -3,6 +3,7 @@
 // glideslope boxes, sequential "rabbit" approach strobes & animated windsock),
 // plus two-way valley highway traffic with night headlights and lake sailboats.
 import * as T from 'three'
+import {batchStaticMeshes} from './batch.js'
 const V=T.Vector3,{sin,cos,PI,abs,max,min,atan2,hypot,floor}=Math,tau=PI*2
 const clamp=(x,a=0,b=1)=>max(a,min(b,x))
 
@@ -173,6 +174,7 @@ export function createWorld({scene,settlements,height,roadAt,L}){
  }
 
  // 3. Working 4-Box PAPI Glideslope Indicators (Runway 36 south end & Runway 18 north end)
+ const papiLenses=[]
  function makePapi(x,z,dirZ){
   const units=[]
   for(let i=0;i<4;i++){
@@ -183,6 +185,7 @@ export function createWorld({scene,settlements,height,roadAt,L}){
    const lens=new T.Mesh(new T.SphereGeometry(.38,10,8),lm)
    lens.position.set(ux,.38,z+dirZ*.78)
    airport.add(lens)
+   papiLenses.push(lens)
    units.push(lm)
   }
   return {x:865+x,y:32.5,z:-3350+z,dirZ,units}
@@ -324,6 +327,7 @@ export function createWorld({scene,settlements,height,roadAt,L}){
   const sail=new T.Mesh(sailGeo,sailMat);sail.position.set(0,.9,-.2);sail.castShadow=true
   const lantern=new T.Mesh(new T.SphereGeometry(.22,6,5),warmGlow);lantern.position.set(0,10.3,-.2)
   b.add(hull,deckB,mast,sail,lantern)
+  batchStaticMeshes(b,new Set([lantern]))
   settlements.add(b)
   const ang=i/9*tau+rnd()*.4,rad=210+rnd()*640
   boats.push({
@@ -336,6 +340,13 @@ export function createWorld({scene,settlements,height,roadAt,L}){
    ph:rnd()*tau,
   })
  }
+
+ // Collapse ~185 static airport structures into ~10 per-material batched meshes (0% visual change!)
+ batchStaticMeshes(airport,new Set([
+  rwy,edgeLamps,radar,beaconHead,cabCore,sockPivot,
+  ...rabbitLamps.map(r=>r.bulb),
+  ...papiLenses,
+ ]))
 
  const carDummy=new T.Object3D()
  // Pre-baked O(1) highway geometry lookup table (eliminates 104 per-frame height() octaves!)

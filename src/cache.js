@@ -60,6 +60,7 @@ export async function registerOfflineCache(onStatus){
  if('serviceWorker' in navigator&&(location.protocol==='https:'||location.hostname==='localhost'||location.hostname==='127.0.0.1')){
   try{
    const reg=await navigator.serviceWorker.register('./sw.js',{scope:'./'})
+   reg.update?.().catch(()=>{})
    await navigator.serviceWorker.ready
    cached=!!reg
   }catch{}
@@ -67,7 +68,7 @@ export async function registerOfflineCache(onStatus){
  // Warm Cache Storage API directly as well so main document is pinned locally
  if('caches' in window){
   try{
-   const c=await caches.open('cloudystorm-shell-v2')
+   const c=await caches.open('cloudystorm-shell-v3')
    await c.add(location.href)
    cached=true
   }catch{}

@@ -4,6 +4,7 @@
 import * as T from 'three'
 import {mergeGeometries,mergeVertices} from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import {skyUniforms} from './daycycle.js'
+import {batchStaticMeshes} from './batch.js'
 const {sin,cos,PI,abs,max,min,floor,sqrt,pow}=Math,tau=PI*2
 const clamp=(x,a=0,b=1)=>max(a,min(b,x))
 
@@ -417,25 +418,37 @@ export function createMeadow(scene,height,time,blocked,shadows){
  }
 }
 
+// Shared windmill materials & batched geometries (cuts 10 windmills from 400 meshes -> 50 meshes!)
+let wmProto=null
 export function windmill(x,y,z){
- const group=new T.Group();group.position.set(x,y-2,z)
- const mat=(color,flat,rough=.88)=>new T.MeshStandardMaterial({color,roughness:rough,flatShading:!!flat})
- const stone=mat(0xf2e4c6),red=mat(0xb8462c,true,.76),wood=mat(0x63432c),cloth=mat(0xfff5de,false,.92)
- const add=(geo,m,px,py,pz,parent=group)=>{const o=new T.Mesh(geo,m);o.position.set(px,py,pz);o.castShadow=o.receiveShadow=true;parent.add(o);return o}
- add(new T.CylinderGeometry(9,15,54,16),stone,0,27,0)
- add(new T.CylinderGeometry(15.6,16.4,6,16),mat(0x9e907c),0,3,0)
- add(new T.CylinderGeometry(10.8,10.8,2.2,16),wood,0,54.5,0)
- add(new T.ConeGeometry(12.2,17.5,16),red,0,62.5,0)
- add(new T.BoxGeometry(5,9,1.2),wood,0,10,-14)
- for(const py of [22,38])add(new T.BoxGeometry(3.2,4.2,1),mat(0x284356,false,.35),0,py,-13.4+py*.11)
- const rotor=new T.Group();rotor.position.set(0,52,-14);group.add(rotor)
- add(new T.CylinderGeometry(2.1,2.1,6.4,12),wood,0,0,1,rotor).rotation.x=PI/2
- for(let b=0;b<4;b++){
-  const arm=new T.Group();arm.rotation.z=b*PI/2;rotor.add(arm)
-  add(new T.BoxGeometry(1.1,42,.85),wood,0,21,-2,arm)
-  add(new T.BoxGeometry(9.2,30,.28),cloth,5.1,25,-2,arm)
-  for(let k=0;k<6;k++)add(new T.BoxGeometry(9.8,.5,.6),wood,5.1,11+k*5.8,-2.1,arm)
+ if(!wmProto){
+  const tower=new T.Group(),rotor=new T.Group()
+  const mat=(color,flat,rough=.88)=>new T.MeshStandardMaterial({color,roughness:rough,flatShading:!!flat})
+  const stone=mat(0xf2e4c6),baseM=mat(0x9e907c),red=mat(0xb8462c,true,.76),wood=mat(0x63432c),cloth=mat(0xfff5de,false,.92),winM=mat(0x284356,false,.35)
+  const add=(geo,m,px,py,pz,parent=tower)=>{const o=new T.Mesh(geo,m);o.position.set(px,py,pz);o.castShadow=o.receiveShadow=true;parent.add(o);return o}
+  add(new T.CylinderGeometry(9,15,54,16),stone,0,27,0)
+  add(new T.CylinderGeometry(15.6,16.4,6,16),baseM,0,3,0)
+  add(new T.CylinderGeometry(10.8,10.8,2.2,16),wood,0,54.5,0)
+  add(new T.ConeGeometry(12.2,17.5,16),red,0,62.5,0)
+  add(new T.BoxGeometry(5,9,1.2),wood,0,10,-14)
+  for(const py of [22,38])add(new T.BoxGeometry(3.2,4.2,1),winM,0,py,-13.4+py*.11)
+  batchStaticMeshes(tower)
+
+  add(new T.CylinderGeometry(2.1,2.1,6.4,12),wood,0,0,1,rotor).rotation.x=PI/2
+  for(let b=0;b<4;b++){
+   const arm=new T.Group();arm.rotation.z=b*PI/2;rotor.add(arm)
+   add(new T.BoxGeometry(1.1,42,.85),wood,0,21,-2,arm)
+   add(new T.BoxGeometry(9.2,30,.28),cloth,5.1,25,-2,arm)
+   for(let k=0;k<6;k++)add(new T.BoxGeometry(9.8,.5,.6),wood,5.1,11+k*5.8,-2.1,arm)
+  }
+  batchStaticMeshes(rotor)
+  wmProto={tower,rotor}
  }
+ const group=wmProto.tower.clone(true)
+ group.position.set(x,y-2,z)
+ const rotor=wmProto.rotor.clone(true)
+ rotor.position.set(0,52,-14)
+ group.add(rotor)
  return {group,rotor}
 }
 
@@ -499,19 +512,22 @@ export function createSkyLife(scene){
   const burner=new T.Mesh(new T.SphereGeometry(1.4,10,8),burnerMat)
   basket.position.y=-33;burner.position.y=-26.5;g.add(bag,burner,basket);scene.add(g);balloons.push({g,burner,x,y,z})
  })
- const wing=new T.BufferGeometry()
- wing.setAttribute('position',new T.Float32BufferAttribute([
+ const wingL=new T.BufferGeometry()
+ wingL.setAttribute('position',new T.Float32BufferAttribute([
   0,0,-.65, 0,0,.55, 1.35,.12,-.10,
   1.35,.12,-.10, 0,0,.55, 1.20,.08,.45,
   1.35,.12,-.10, 1.20,.08,.45, 2.75,-.06,.35
  ],3))
- wing.computeVertexNormals()
+ wingL.computeVertexNormals()
+ const wingR=wingL.clone();wingR.scale(-1,1,1)
  const birdMat=new T.MeshStandardMaterial({color:0xf7f7f2,roughness:.7,side:T.DoubleSide})
- const birds=[...Array(36)].map((_,i)=>{
-  const g=new T.Group(),l=new T.Mesh(wing,birdMat),r=new T.Mesh(wing,birdMat)
-  r.scale.x=-1;g.add(l,r);scene.add(g)
-  return {g,l,r,flock:i%3,n:floor(i/3)}
- })
+ // 2 InstancedMeshes instead of 72 individual bird wing Meshes!
+ const BIRD_N=36
+ const birdsL=new T.InstancedMesh(wingL,birdMat,BIRD_N)
+ const birdsR=new T.InstancedMesh(wingR,birdMat,BIRD_N)
+ birdsL.frustumCulled=birdsR.frustumCulled=false
+ scene.add(birdsL,birdsR)
+ const birdDummy=new T.Object3D(),wingQ=new T.Quaternion(),flapEu=new T.Euler()
  const homes=[[865,170,-4700],[-300,120,-3300],[1500,230,-1800]]
  return (t,px,pz,L)=>{
   const wrap=(v,c)=>v-L*Math.round((v-c)/L)
@@ -519,14 +535,20 @@ export function createSkyLife(scene){
    b.g.position.set(wrap(b.x+sin(t*.02+b.z)*120,px),b.y+sin(t*.23+b.x)*9,wrap(b.z,pz))
    b.burner.visible=sin(t*1.7+i*2.1)>.35
   }
-  for(const b of birds){
-   const [x,y,z]=homes[b.flock],a=t*.11*(b.flock%2?-1:1)+b.flock*2
-   const lag=b.n*.035,side=(b.n%2?1:-1)*((b.n+1)>>1)*5
-   const rad=260+side
-   b.g.position.set(wrap(x+cos(a-lag*(b.flock%2?-1:1))*rad,px),y+sin(t*.5+b.n)*3,wrap(z+sin(a-lag*(b.flock%2?-1:1))*rad,pz))
-   b.g.rotation.y=b.flock%2?PI-a:-a
-   const flap=sin(t*7+b.n*1.3)*.52
-   b.l.rotation.z=flap;b.r.rotation.z=-flap
+  for(let i=0;i<BIRD_N;i++){
+   const flock=i%3,n=floor(i/3)
+   const [x,y,z]=homes[flock],a=t*.11*(flock%2?-1:1)+flock*2
+   const lag=n*.035,side=(n%2?1:-1)*((n+1)>>1)*5,rad=260+side
+   const bx=wrap(x+cos(a-lag*(flock%2?-1:1))*rad,px)
+   const by=y+sin(t*.5+n)*3
+   const bz=wrap(z+sin(a-lag*(flock%2?-1:1))*rad,pz)
+   const yaw=flock%2?PI-a:-a
+   const flap=sin(t*7+n*1.3)*.52
+   birdDummy.position.set(bx,by,bz)
+   birdDummy.scale.set(1,1,1)
+   birdDummy.rotation.set(0,yaw,flap,'YXZ');birdDummy.updateMatrix();birdsL.setMatrixAt(i,birdDummy.matrix)
+   birdDummy.rotation.set(0,yaw,-flap,'YXZ');birdDummy.updateMatrix();birdsR.setMatrixAt(i,birdDummy.matrix)
   }
+  birdsL.instanceMatrix.needsUpdate=birdsR.instanceMatrix.needsUpdate=true
  }
 }

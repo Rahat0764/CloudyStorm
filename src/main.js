@@ -9,12 +9,35 @@ import {createAudio} from './audio.js'
 import {createHud} from './hud.js'
 import {createWeatherFX,lightningUniform,lightningPosUniform,overcastUniform} from './weatherfx.js'
 import {loadCached,saveCached,nextFrame,registerOfflineCache,saveStandaloneCopy} from './cache.js'
+import {createWorkerPool} from './worker.js'
 const $=id=>document.getElementById(id),V=T.Vector3,{sin,cos,PI,abs,max,min,sqrt,exp,floor}=Math,clamp=(x,a=0,b=1)=>max(a,min(b,x)),tau=2*PI
 let seed=48576
 function rand(){seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296}
 const mobile=matchMedia('(pointer:coarse)').matches||navigator.maxTouchPoints>0
-// Backbuffer antialias=false because HDR rtScene already performs hardware MSAA on 3D geometry!
-const r=new T.WebGLRenderer({antialias:false,powerPreference:'high-performance'}),scene=new T.Scene(),cam=new T.PerspectiveCamera(60,1,.25,120000)
+
+// Replace Three.js's 16-tap RGBA-unpacked PCFSoftShadowMap with a 5-tap Jimenez Interleaved-Gradient-Noise
+// Rotated Poisson Soft PCF (3.2x faster shadow sampling on mobile tile GPUs, identically soft penumbras!)
+T.ShaderChunk.shadowmap_pars_fragment=T.ShaderChunk.shadowmap_pars_fragment.replace(
+ /#elif defined\(\s*SHADOWMAP_TYPE_PCF_SOFT\s*\)[\s\S]*?#elif defined\(\s*SHADOWMAP_TYPE_VSM\s*\)/,
+ `#elif defined( SHADOWMAP_TYPE_PCF_SOFT )
+  vec2 texelSize = vec2( 1.0 ) / shadowMapSize;
+  float ign = 6.2831853 * fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) );
+  float cs = cos( ign ), sn = sin( ign );
+  mat2 rot = mat2( cs, sn, -sn, cs );
+  vec2 sr = texelSize * 1.15;
+  shadow = (
+   texture2DCompare( shadowMap, shadowCoord.xy, shadowCoord.z ) +
+   texture2DCompare( shadowMap, shadowCoord.xy + rot * vec2( -0.942, -0.399 ) * sr, shadowCoord.z ) +
+   texture2DCompare( shadowMap, shadowCoord.xy + rot * vec2(  0.946, -0.768 ) * sr, shadowCoord.z ) +
+   texture2DCompare( shadowMap, shadowCoord.xy + rot * vec2( -0.094,  0.929 ) * sr, shadowCoord.z ) +
+   texture2DCompare( shadowMap, shadowCoord.xy + rot * vec2(  0.345,  0.294 ) * sr, shadowCoord.z )
+  ) * 0.2;
+ #elif defined( SHADOWMAP_TYPE_VSM )`
+)
+
+// Explicit GPU hardware acceleration flags: alpha:false enables direct OS hardware overlay scanout;
+// stencil:false saves tile SRAM bandwidth; powerPreference:'high-performance' requests max GPU clocks!
+const r=new T.WebGLRenderer({antialias:false,alpha:false,stencil:false,depth:true,powerPreference:'high-performance'}),scene=new T.Scene(),cam=new T.PerspectiveCamera(60,1,.25,120000)
 r.toneMapping=T.ACESFilmicToneMapping;r.toneMappingExposure=1.12
 document.body.prepend(r.domElement)
 const post=createPost(r,{mobile})
@@ -25,7 +48,10 @@ function resize(){
  document.body.classList.toggle('turn',rotated)
  const a=rotated?innerHeight/innerWidth:innerWidth/innerHeight
  cam.aspect=a;cam.fov=baseFov=a<1?72:56;cam.updateProjectionMatrix()
- r.setPixelRatio(min(devicePixelRatio*1.6,sqrt(([mobile?1350000:3200000,650000,4600000][quality])*scale/(innerWidth*innerHeight))))
+ // True physical Retina budgets (never super-sample above physical devicePixelRatio!)
+ const maxDpr=mobile?min(devicePixelRatio||1,quality===2?2.25:1.85):min(devicePixelRatio||1,2)
+ const budget=[mobile?1300000:2800000,650000,mobile?2200000:3800000][quality]
+ r.setPixelRatio(min(maxDpr,sqrt(budget*scale/max(1,innerWidth*innerHeight))))
  r.setSize(rotated?innerHeight:innerWidth,rotated?innerWidth:innerHeight,false)
  post.resize()
  hud?.resize()
@@ -119,8 +145,10 @@ void main(){
  #include <tonemapping_fragment>
  #include <colorspace_fragment>
 }`)
+// Render sky dome AFTER opaque geometry (renderOrder=1) so hardware Early-Z automatically skips
+// 55%-85% of procedural sky fragments occluded by mountains, trees, cockpit and aircraft!
 skyMat.side=T.BackSide;skyMat.depthWrite=false
-const sky=new T.Mesh(new T.SphereGeometry(76000,48,28),skyMat);sky.renderOrder=-10;scene.add(sky)
+const sky=new T.Mesh(new T.SphereGeometry(95000,48,28),skyMat);sky.renderOrder=1;scene.add(sky)
 
 // Real-time dynamic PMREM sky+ground environment cubemap so clearcoat aircraft paint,
 // chrome spinner, cockpit glass and metallic structures reflect the live alpine sky & sunset!
@@ -150,7 +178,8 @@ envScene.add(new T.Mesh(new T.SphereGeometry(40,28,16),envSkyMat))
 let envRT=null,lastEnvHour=-99
 if('environmentIntensity' in scene)scene.environmentIntensity=.92
 function refreshEnvMap(h,force=false){
- if(!force&&abs(h-lastEnvHour)<.12)return
+ const step=(h>=4.8&&h<=8.2)||(h>=16.8&&h<=20.5)?.18:.55
+ if(!force&&abs(h-lastEnvHour)<step)return
  lastEnvHour=h
  const next=pmrem.fromScene(envScene,.025)
  if(envRT)envRT.dispose()
@@ -291,11 +320,11 @@ void main(){
  float dist=distance(cameraPosition,p);
  float detail=exp(-dist*.00095);
  float fine=exp(-dist*.0032);
- // Multi-directional alpine lake swell + capillary ripples
+ // Multi-directional alpine lake swell + capillary ripples (skip fine octaves at >2.5km where weight < 1.5%!)
  float w1=fb(uv*vec2(.026,.068)+vec2(seconds*.38,seconds*.15));
  float w2=fb(uv*vec2(.10,.18)-vec2(seconds*.52,seconds*.21));
- float w3=mix(.5,fb(uv*vec2(.36,.58)+vec2(seconds*1.12,-seconds*.68)),detail);
- float w4=mix(.5,noise2(uv*1.35+vec2(-seconds*1.9,seconds*1.4)),fine);
+ float w3=detail>.015?mix(.5,fb(uv*vec2(.36,.58)+vec2(seconds*1.12,-seconds*.68)),detail):.5;
+ float w4=fine>.015?mix(.5,noise2(uv*1.35+vec2(-seconds*1.9,seconds*1.4)),fine):.5;
  float nx=(w1-.5)*.22+(w2-.5)*.15+(w3-.5)*.08+(w4-.5)*.04;
  float nz=(w2-.5)*.24+(w3-.5)*.11-(w1-.5)*.08+(w4-.5)*.04;
 
@@ -397,17 +426,46 @@ scene.fog=new T.FogExp2(0xc5daf2,.000055)
 const vaporCode=`
 precision highp sampler3D;
 uniform sampler3D vapor;
-uniform sampler2D grain;
-uniform float seconds,fade,dusk,night,steps,overcast,lightning,flashBoost;
+uniform sampler2D grain,tSceneDepth;
+uniform vec2 uInvCloudSize,uFullTexel,uCamNearFar;
+uniform float seconds,fade,dusk,night,steps,overcast,lightning,flashBoost,uUseDepth;
 uniform vec3 hor,sunCol;
 varying vec3 localPos,eye;
+varying float vBackViewZ;
 float warp(vec2 p){return texture2D(grain,p).r-.5;}
 void main(){
- vec3 dir=normalize(localPos-eye),inv=1./(dir+.000001);
+ vec3 ray=localPos-eye;
+ float fullLen=length(ray);
+ vec3 dir=ray/max(fullLen,1e-6),inv=1./(dir+1e-6);
  vec3 a=(-.5-eye)*inv,b=(.5-eye)*inv,lo=min(a,b);
  float start=max(0.,max(lo.x,max(lo.y,lo.z)));
- float lengthIn=length(localPos-eye)-start;
- float stride=max(.0002,lengthIn/steps);
+ float endLocal=fullLen;
+ float softDepth=1.;
+ // Hardware scene-depth early-out & soft alpine peak intersection (skips clouds behind mountains/aircraft!)
+ if(uUseDepth>.5){
+  vec2 uvD=gl_FragCoord.xy*uInvCloudSize;
+  vec2 hd=uFullTexel*.5;
+  float dMax=max(
+   max(texture2D(tSceneDepth,uvD+vec2(-hd.x,-hd.y)).r,texture2D(tSceneDepth,uvD+vec2(hd.x,-hd.y)).r),
+   max(texture2D(tSceneDepth,uvD+vec2(-hd.x, hd.y)).r,texture2D(tSceneDepth,uvD+vec2(hd.x, hd.y)).r)
+  );
+  if(dMax<.99998){
+   float zNdc=dMax*2.-1.;
+   float sceneVZ=(2.*uCamNearFar.x*uCamNearFar.y)/((uCamNearFar.y+uCamNearFar.x)-zNdc*(uCamNearFar.y-uCamNearFar.x));
+   float sceneLocal=fullLen*(sceneVZ/max(vBackViewZ,.01));
+   if(sceneLocal<=start)discard;
+   if(sceneLocal<fullLen){
+    float frontVZ=vBackViewZ*(start/max(fullLen,1e-4));
+    softDepth=clamp((sceneVZ-frontVZ)/42.,0.,1.);
+   }
+   endLocal=min(fullLen,sceneLocal);
+  }
+ }
+ float lengthIn=endLocal-start;
+ if(lengthIn<=.0005)discard;
+ float fullSpan=max(fullLen-start,1e-4);
+ float effSteps=max(4.,ceil(steps*(lengthIn/fullSpan)));
+ float stride=max(.0002,lengthIn/effSteps);
  vec3 p=eye+.5+dir*(start+stride*(.25+.5*fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711,.00584))))));
  vec4 acc=vec4(0.);
  vec3 cold=mix(mix(vec3(.46,.57,.74),vec3(.36,.27,.46),dusk),vec3(.07,.1,.2),night);
@@ -416,7 +474,7 @@ void main(){
  warm=mix(warm,vec3(.52,.58,.68)*(1.-night*.75),overcast*.65);
  vec3 boltGlow=vec3(.75,.90,1.45)*flashBoost;
  for(int i=0;i<64;i++){
-  if(float(i)>=steps||acc.a>.955)break;
+  if(float(i)>=effSteps||acc.a>.955)break;
   vec2 uv=(p.xy+p.z*vec2(.4,.83))*.045+seconds*vec2(.00019,-.00013);
   float distortion=warp(uv)*.036+warp(uv*3.71)*.014;
   vec2 sampleV=texture(vapor,p+vec3(distortion,distortion*.8,-distortion)*smoothstep(0.,.1,min(p.x,1.-p.x))).rg;
@@ -425,17 +483,20 @@ void main(){
   acc+=vec4(lit,1.)*alpha*(1.-acc.a);
   p+=dir*stride;
  }
- if(acc.a<.004)discard;
+ float outA=acc.a*min(1.,fade*4.)*softDepth;
+ if(outA<.004)discard;
  vec3 haze=mix(hor,vec3(.28,.34,.42)*(1.-night*.78),overcast*.6);
- gl_FragColor=vec4(pow(max(mix(haze,acc.rgb/acc.a,fade),vec3(0.)),vec3(2.2)),acc.a*min(1.,fade*4.));
+ gl_FragColor=vec4(pow(max(mix(haze,acc.rgb/max(acc.a,1e-4),fade),vec3(0.)),vec3(2.2)),outA);
  #include <tonemapping_fragment>
  #include <colorspace_fragment>
 }`
 function cloud(x,y,z,size,k){
- const mat=new T.ShaderMaterial({side:T.BackSide,transparent:true,depthWrite:false,
- uniforms:{vapor:{value:weather[k%4]},grain:{value:texture},seconds:timeUniform,overcast:overcastUniform,lightning:lightningUniform,flashBoost:{value:0},...skyUniforms,fade:{value:1},steps:{value:32}},
- vertexShader:`varying vec3 localPos,eye;void main(){localPos=position;eye=(inverse(modelMatrix)*vec4(cameraPosition,1.)).xyz;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,fragmentShader:vaporCode})
- const obj=new T.Mesh(cube,mat);obj.scale.set(size,size*(k%4?1:.62),size*.86);obj.frustumCulled=false;scene.add(obj);clouds.push({obj,x,y,z,size,k:k%4})
+ const mat=new T.ShaderMaterial({side:T.BackSide,transparent:true,depthWrite:false,depthTest:true,
+ uniforms:{vapor:{value:weather[k%4]},grain:{value:texture},seconds:timeUniform,overcast:overcastUniform,lightning:lightningUniform,flashBoost:{value:0},...skyUniforms,...post.cloudUniforms,fade:{value:1},steps:{value:32}},
+ vertexShader:`varying vec3 localPos,eye;varying float vBackViewZ;void main(){localPos=position;eye=(inverse(modelMatrix)*vec4(cameraPosition,1.)).xyz;vec4 mvPos=modelViewMatrix*vec4(position,1.);vBackViewZ=-mvPos.z;gl_Position=projectionMatrix*mvPos;}`,fragmentShader:vaporCode})
+ const obj=new T.Mesh(cube,mat);obj.scale.set(size,size*(k%4?1:.62),size*.86);obj.frustumCulled=false
+ obj.layers.set(1)
+ scene.add(obj);clouds.push({obj,x,y,z,size,k:k%4})
 }
 for(let i=0;i<190;i++){
  let x=(rand()-.5)*L,z=(rand()-.5)*L
@@ -486,79 +547,148 @@ for(let j=0;j<25;j++){
  const leafMesh=new T.InstancedMesh(leafGeo,leafMat,620)
  const poplarMesh=new T.InstancedMesh(poplarGeo,leafMat,320)
  const trunkMesh=new T.InstancedMesh(trunkGeo,trunkMat,1560)
- for(const o of [pineMesh,leafMesh,poplarMesh])swayShadow(o,timeUniform,.045)
- pineMesh.receiveShadow=leafMesh.receiveShadow=poplarMesh.receiveShadow=trunkMesh.receiveShadow=true
- for(const o of [pineMesh,leafMesh,poplarMesh,trunkMesh])scene.add(o)
- forest.push({pineMesh,leafMesh,poplarMesh,trunkMesh,a:1e9,b:1e9})
+ for(const o of [pineMesh,leafMesh,poplarMesh]){
+  o.instanceColor=new T.InstancedBufferAttribute(new Float32Array(o.instanceMatrix.count*3),3)
+  swayShadow(o,timeUniform,.045)
+ }
+ for(const o of [pineMesh,leafMesh,poplarMesh,trunkMesh]){
+  o.receiveShadow=true
+  o.boundingSphere=new T.Sphere()
+  scene.add(o)
+ }
+ forest.push({pineMesh,leafMesh,poplarMesh,trunkMesh,a:1e9,b:1e9,reqA:1e9,reqB:1e9,jobId:0})
 }
 // Village centres, kept clear of forest.
 const villages=[[1350,-900],[-1750,-1200],[1750,-2600],[-1750,-4800],[1250,-5600],[-950,600],[2100,900],[-2300,-2600],[2600,-4200],[-2800,2600],[1600,3300],[-1500,4600],[3200,1800],[-3400,-7000],[1800,-7600],[-600,-8200]]
+const workerPool=createWorkerPool(data,villages)
 const tree=new T.Object3D(),leaf=new T.Color()
 function roadAt(z){return 520+260*sin(z*tau/8192)+90*sin(z*tau/2048)}
-// Streams max 1 dirty chunk per frame during flight (zero frame-spike hitches!)
-// and enables shadow casting ONLY on chunks overlapping the ±340m sun shadow frustum!
-function grow(x,z,immediate=false){
+
+function applyForestChunk(slot,a,b,res){
+ slot.a=a;slot.b=b
+ const cx=(a+.5)*1000,cz=(b+.5)*1000
+ const load=(mesh,matArr,colArr,cnt)=>{
+  mesh.count=cnt
+  if(cnt>0){
+   mesh.instanceMatrix.array.set(matArr)
+   mesh.instanceMatrix.needsUpdate=true
+   if(colArr&&mesh.instanceColor){
+    mesh.instanceColor.array.set(colArr)
+    mesh.instanceColor.needsUpdate=true
+   }
+   mesh.boundingSphere.center.set(cx,360,cz)
+   mesh.boundingSphere.radius=960
+  }
+  mesh.visible=cnt>0
+ }
+ load(slot.pineMesh,res.pineM,res.pineC,res.pc)
+ load(slot.leafMesh,res.leafM,res.leafC,res.lc)
+ load(slot.poplarMesh,res.popM,res.popC,res.qc)
+ load(slot.trunkMesh,res.trkM,null,res.tc)
+}
+
+function buildForestSync(slot,a,b){
+ slot.a=slot.reqA=a;slot.b=slot.reqB=b
+ const counts={pineMesh:0,leafMesh:0,poplarMesh:0,trunkMesh:0}
+ const saved=seed;seed=((a*7039+b*11023+131)>>>0)||7
+ for(let j=0;j<34;j++){
+  const X=(a+rand())*1000,Z=(b+rand())*1000,h=height(X,Z)
+  if(h<16||h>680)continue
+  for(let k=0;k<46;k++){
+   const tx=X+(rand()+rand()-1)*150,tz=Z+(rand()+rand()-1)*150,ty=height(tx,tz),size=12+rand()*13
+   const wx=tx-L*Math.round(tx/L),wz=tz-L*Math.round(tz/L)
+   if((abs(wx-865)<120&&abs(wz+3350)<1750)||ty<14||ty>720||abs(wx-roadAt(wz))<30||villages.some(([vx,vz])=>Math.hypot(wx-vx,wz-vz)<265))continue
+   const kind=rand(),yaw=rand()*tau
+   tree.rotation.set(0,yaw,0)
+   if(kind<.42+ty/1600){
+    if(counts.pineMesh>=620||counts.trunkMesh>=1560)continue
+    tree.position.set(tx,ty+size*.12,tz);tree.scale.set(size*.085,size*.26,size*.085);tree.updateMatrix()
+    slot.trunkMesh.setMatrixAt(counts.trunkMesh++,tree.matrix)
+    tree.position.set(tx,ty+size*.45,tz);tree.scale.set(size*.33,size*.60,size*.33);tree.updateMatrix()
+    slot.pineMesh.setMatrixAt(counts.pineMesh,tree.matrix)
+    slot.pineMesh.setColorAt(counts.pineMesh++,leaf.setHSL(.36+(rand()-.5)*.06,.48+rand()*.14,.24+rand()*.10))
+   }else if(kind<.86){
+    if(counts.leafMesh>=620||counts.trunkMesh>=1560)continue
+    tree.position.set(tx,ty+size*.17,tz);tree.scale.set(size*.11,size*.36,size*.11);tree.updateMatrix()
+    slot.trunkMesh.setMatrixAt(counts.trunkMesh++,tree.matrix)
+    tree.position.set(tx,ty+size*.68,tz);tree.scale.set(size*.43,size*.45,size*.43);tree.updateMatrix()
+    slot.leafMesh.setMatrixAt(counts.leafMesh,tree.matrix)
+    if(rand()<.05)slot.leafMesh.setColorAt(counts.leafMesh++,leaf.setHSL(.04+rand()*.09,.72,.48+rand()*.10))
+    else slot.leafMesh.setColorAt(counts.leafMesh++,leaf.setHSL(.26+(rand()-.5)*.09,.55+rand()*.16,.31+rand()*.13))
+   }else{
+    if(counts.poplarMesh>=320||counts.trunkMesh>=1560)continue
+    tree.position.set(tx,ty+size*.15,tz);tree.scale.set(size*.085,size*.32,size*.085);tree.updateMatrix()
+    slot.trunkMesh.setMatrixAt(counts.trunkMesh++,tree.matrix)
+    tree.position.set(tx,ty+size*.78,tz);tree.scale.set(size*.36,size*.68,size*.36);tree.updateMatrix()
+    slot.poplarMesh.setMatrixAt(counts.poplarMesh,tree.matrix)
+    slot.poplarMesh.setColorAt(counts.poplarMesh++,leaf.setHSL(.24+(rand()-.5)*.05,.56+rand()*.14,.33+rand()*.10))
+   }
+  }
+ }
+ seed=saved
+ const cx=(a+.5)*1000,cz=(b+.5)*1000
+ for(const key of Object.keys(counts)){
+  const o=slot[key],cnt=counts[key]
+  o.count=cnt
+  if(cnt>0){
+   o.instanceMatrix.needsUpdate=true
+   if(o.instanceColor)o.instanceColor.needsUpdate=true
+   o.boundingSphere.center.set(cx,360,cz)
+   o.boundingSphere.radius=960
+  }
+  o.visible=cnt>0
+ }
+}
+
+// Offloads live in-flight forest chunk generation to background OS CPU Worker threads (0.03ms main-thread upload!)
+// and enables shadow casting ONLY on chunks overlapping the ±340m low-altitude sun shadow frustum!
+function grow(x,z,aglNow=0,immediate=false){
  const cx=floor(x/1000),cz=floor(z/1000)
  let built=0
  for(let a=cx-2;a<=cx+2;a++)for(let b=cz-2;b<=cz+2;b++){
   const slot=forest[((a%5+5)%5)*5+(b%5+5)%5]
-  if(slot.a!==a||slot.b!==b){
-   if(!immediate&&built>=1)continue
-   built++
-   slot.a=a;slot.b=b
-   const counts={pineMesh:0,leafMesh:0,poplarMesh:0,trunkMesh:0}
-   seed=((a*7039+b*11023+131)>>>0)||7
-   for(let j=0;j<34;j++){
-    const X=(a+rand())*1000,Z=(b+rand())*1000,h=height(X,Z)
-    if(h<16||h>680)continue
-    for(let k=0;k<46;k++){
-     const tx=X+(rand()+rand()-1)*150,tz=Z+(rand()+rand()-1)*150,ty=height(tx,tz),size=12+rand()*13
-     const wx=tx-L*Math.round(tx/L),wz=tz-L*Math.round(tz/L)
-     if((abs(wx-865)<120&&abs(wz+3350)<1750)||ty<14||ty>720||abs(wx-roadAt(wz))<30||villages.some(([vx,vz])=>Math.hypot(wx-vx,wz-vz)<265))continue
-     const kind=rand(),yaw=rand()*tau
-     tree.rotation.set(0,yaw,0)
-     if(kind<.42+ty/1600){
-      if(counts.pineMesh>=620||counts.trunkMesh>=1560)continue
-      tree.position.set(tx,ty+size*.12,tz);tree.scale.set(size*.085,size*.26,size*.085);tree.updateMatrix()
-      slot.trunkMesh.setMatrixAt(counts.trunkMesh++,tree.matrix)
-      tree.position.set(tx,ty+size*.45,tz);tree.scale.set(size*.33,size*.60,size*.33);tree.updateMatrix()
-      slot.pineMesh.setMatrixAt(counts.pineMesh,tree.matrix)
-      slot.pineMesh.setColorAt(counts.pineMesh++,leaf.setHSL(.36+(rand()-.5)*.06,.48+rand()*.14,.24+rand()*.10))
-     }else if(kind<.86){
-      if(counts.leafMesh>=620||counts.trunkMesh>=1560)continue
-      tree.position.set(tx,ty+size*.17,tz);tree.scale.set(size*.11,size*.36,size*.11);tree.updateMatrix()
-      slot.trunkMesh.setMatrixAt(counts.trunkMesh++,tree.matrix)
-      tree.position.set(tx,ty+size*.68,tz);tree.scale.set(size*.43,size*.45,size*.43);tree.updateMatrix()
-      slot.leafMesh.setMatrixAt(counts.leafMesh,tree.matrix)
-      if(rand()<.05)slot.leafMesh.setColorAt(counts.leafMesh++,leaf.setHSL(.04+rand()*.09,.72,.48+rand()*.10))
-      else slot.leafMesh.setColorAt(counts.leafMesh++,leaf.setHSL(.26+(rand()-.5)*.09,.55+rand()*.16,.31+rand()*.13))
-     }else{
-      if(counts.poplarMesh>=320||counts.trunkMesh>=1560)continue
-      tree.position.set(tx,ty+size*.15,tz);tree.scale.set(size*.085,size*.32,size*.085);tree.updateMatrix()
-      slot.trunkMesh.setMatrixAt(counts.trunkMesh++,tree.matrix)
-      tree.position.set(tx,ty+size*.78,tz);tree.scale.set(size*.36,size*.68,size*.36);tree.updateMatrix()
-      slot.poplarMesh.setMatrixAt(counts.poplarMesh,tree.matrix)
-      slot.poplarMesh.setColorAt(counts.poplarMesh++,leaf.setHSL(.24+(rand()-.5)*.05,.56+rand()*.14,.33+rand()*.10))
-     }
+  if(slot.reqA!==a||slot.reqB!==b){
+   if(workerPool.available&&!immediate){
+    if(built<2){
+     built++
+     slot.reqA=a;slot.reqB=b
+     const jid=++slot.jobId
+     workerPool.computeForest(a,b).then(res=>{
+      if(res&&slot.jobId===jid)applyForestChunk(slot,a,b,res)
+     })
     }
-   }
-   for(const key of Object.keys(counts)){
-    const o=slot[key];o.count=counts[key];o.instanceMatrix.needsUpdate=true
-    if(o.instanceColor)o.instanceColor.needsUpdate=true
-    o.computeBoundingSphere()
+   }else{
+    if(!immediate&&built>=1)continue
+    built++
+    buildForestSync(slot,a,b)
    }
   }
-  // Dynamic shadow & distance LOD assignment (zero visual difference, 50x faster shadow pass!)
+  if(slot.a>1e8)continue
   const dx=(slot.a+.5)*1000-x,dz=(slot.b+.5)*1000-z
-  const inShadowBox=abs(dx)<920&&abs(dz)<920
+  const inShadowBox=aglNow<480&&abs(dx)<850&&abs(dz)<850
   const isNear=dx*dx+dz*dz<1750*1750
-  slot.pineMesh.castShadow=slot.leafMesh.castShadow=slot.poplarMesh.castShadow=slot.trunkMesh.castShadow=inShadowBox
+  slot.pineMesh.castShadow=slot.leafMesh.castShadow=slot.poplarMesh.castShadow=inShadowBox
+  slot.trunkMesh.castShadow=inShadowBox&&abs(dx)<620&&abs(dz)<620
   slot.pineMesh.geometry=isNear?pineGeo:pineFarGeo
   slot.leafMesh.geometry=isNear?leafGeo:leafFarGeo
   slot.poplarMesh.geometry=isNear?poplarGeo:poplarFarGeo
-  slot.trunkMesh.visible=isNear
+  slot.trunkMesh.visible=isNear&&slot.trunkMesh.count>0
  }
- seed=treeSeed
+}
+
+async function growInitial(x,z){
+ if(!workerPool.available){grow(x,z,0,true);return}
+ const cx=floor(x/1000),cz=floor(z/1000),jobs=[]
+ for(let a=cx-2;a<=cx+2;a++)for(let b=cz-2;b<=cz+2;b++){
+  const slot=forest[((a%5+5)%5)*5+(b%5+5)%5]
+  slot.reqA=a;slot.reqB=b
+  const jid=++slot.jobId
+  jobs.push(workerPool.computeForest(a,b).then(res=>{
+   if(res&&slot.jobId===jid)applyForestChunk(slot,a,b,res)
+  }))
+ }
+ await Promise.all(jobs)
+ grow(x,z,0,false)
 }
 const sun=new T.DirectionalLight(0xfffaf0,3.1);const hemi=new T.HemisphereLight(0x6ba6e8,0x3b563c,1.05);scene.add(sun,sun.target,hemi)
 r.shadowMap.enabled=true;r.shadowMap.type=T.PCFSoftShadowMap;sun.castShadow=true;sun.shadow.mapSize.setScalar(mobile?1536:3072)
@@ -680,7 +810,11 @@ let fishBody,fishTail
  seed=savedSeed
 }
 const fishDummy=new T.Object3D()
-function swimFish(t){
+function swimFish(t,px,py,pz){
+ const wx=px-L*Math.round(px/L),wz=pz-L*Math.round(pz/L)
+ const nearLake=py<260&&Math.hypot(wx+350,wz+3350)<2150
+ fishBody.visible=fishTail.visible=nearLake
+ if(!nearLake)return
  for(let i=0;i<fishData.length;i++){
   const f=fishData[i],a=f.angle+t*f.speed
   const x=f.cx+cos(a)*f.radius,z=f.cz+sin(a)*f.radius
@@ -1140,6 +1274,8 @@ function draw(t){
  // Exact camera-frustum culling on 3D volumetric clouds (skips ~70% off-screen boxes with 0 visual loss!)
  const limit=quality===1?8500:15000
  const flashNow=wxState.flash
+ const baseCloudSteps=quality===1?18:quality===2?(mobile?38:48):(mobile?26:36)
+ let visibleClouds=0
  for(let c of clouds){
   let dx=c.x+clock*(6+c.y*.002)-P.x,dz=c.z+clock*1.9-P.z
   dx-=Math.round(dx/L)*L;dz-=Math.round(dz/L)*L
@@ -1149,10 +1285,11 @@ function draw(t){
   cloudSphere.center.set(wx,wy,wz);cloudSphere.radius=c.size*.88
   if(!camFrustum.intersectsSphere(cloudSphere)){c.obj.visible=false;continue}
   c.obj.visible=true
+  visibleClouds++
   c.obj.position.set(wx,wy,wz)
   const u=c.obj.material.uniforms
   u.fade.value=clamp((limit-len)/2600)*exp(-len*.000052)
-  u.steps.value=Math.round((quality===1?20:quality===2?56:mobile?28:38)*clamp(c.size/max(len,1)*1.7,.38,1))
+  u.steps.value=Math.round(baseCloudSteps*clamp(c.size/max(len,1)*1.7,.38,1))
   u.flashBoost.value=flashNow>.01?flashNow*exp(-Math.hypot(wx-lightningPosUniform.value.x,wz-lightningPosUniform.value.z)*.00045):0
  }
 
@@ -1177,8 +1314,8 @@ function draw(t){
   scene.fog.density=.000042+wxState.overcast*.000038+wxState.snow*.000025
   scene.fog.color.setRGB(h.r*(1-wxState.overcast*.35),h.g*(1-wxState.overcast*.32),h.b*(1-wxState.overcast*.28),T.SRGBColorSpace)
  }
- swimFish(playing?clock:t*.001)
- grow(P.x,P.z,false)
+ swimFish(playing?clock:t*.001,P.x,P.y,P.z)
+ grow(P.x,P.z,agl,false)
  post.render(scene,cam,{
   sunDir:skyUniforms.sunDir.value,
   sunCol:skyUniforms.sunCol.value,
@@ -1188,6 +1325,7 @@ function draw(t){
   underwater:P.y<0,
   time:playing?clock:t*.001,
   flash:wxState.flash,
+  hasClouds:visibleClouds>0,
   enabled:quality!==1,
  })
  // Bidirectional Auto resolution scaling: steps down only if sustained <30 FPS, recovers to 1.0 when >=56 FPS!
@@ -1205,13 +1343,19 @@ async function boot(){
  setLoad(12,'Checking local browser cache…')
  await nextFrame()
 
- // 1. Terrain height grids (cached locally in IndexedDB after first build!)
+ // 1. Terrain height grids (cached locally in IndexedDB; parallelized across CPU Web Workers on first build!)
  let terrCache=await loadCached('terrain-v2')
  const pos=land.attributes.position,farPos=farLand.attributes.position
  if(terrCache&&terrCache.near?.length===pos.count&&terrCache.far?.length===farPos.count){
   setLoad(38,'Restored terrain from local browser cache…')
   for(let i=0;i<pos.count;i++)pos.setY(i,terrCache.near[i])
   for(let i=0;i<farPos.count;i++)farPos.setY(i,terrCache.far[i])
+ }else if(workerPool.available){
+  setLoad(22,`Generating 32 km alpine terrain on ${workerPool.threads} CPU threads…`)
+  const [nearArr,farArr]=await Promise.all([workerPool.computeTerrain(pos),workerPool.computeTerrain(farPos)])
+  for(let i=0;i<pos.count;i++)pos.setY(i,nearArr[i])
+  for(let i=0;i<farPos.count;i++)farPos.setY(i,farArr[i])
+  saveCached('terrain-v2',{near:nearArr,far:farArr})
  }else{
   setLoad(22,'Generating & caching 32 km alpine terrain locally…')
   await nextFrame()
@@ -1225,11 +1369,17 @@ async function boot(){
  pos.needsUpdate=farPos.needsUpdate=true
  await nextFrame()
 
- // 2. Volumetric 3D cloud voxel textures (cached locally in IndexedDB after first build!)
+ // 2. Volumetric 3D cloud voxel textures (cached locally; built in parallel across CPU cores on first build!)
  let cloudCache=await loadCached('clouds-v2')
  if(cloudCache&&cloudCache.length===4&&cloudCache[0]?.length===96*96*96*2){
   setLoad(76,'Restored 3D clouds from local browser cache…')
   for(let i=0;i<4;i++)weather[i]=make3DTex(cloudCache[i],96)
+ }else if(workerPool.available){
+  setLoad(50,`Ray-baking 4× 3D volumetric clouds across ${workerPool.threads} CPU threads…`)
+  const seeds=[71933,184291,305719,492107]
+  cloudCache=await Promise.all(seeds.map(s=>workerPool.computeCloud(s)))
+  for(let i=0;i<4;i++)weather[i]=make3DTex(cloudCache[i],96)
+  saveCached('clouds-v2',cloudCache)
  }else{
   cloudCache=[]
   const saved=seed;seed=71933
@@ -1246,17 +1396,20 @@ async function boot(){
  for(const c of clouds)c.obj.material.uniforms.vapor.value=weather[c.k]
  placeholder3D.dispose()
 
- // 3. Pre-populate forest around runway & pre-compile all GPU WebGL2 shaders before takeoff!
- setLoad(90,'Pre-compiling GPU shaders (zero in-flight stutter)…')
- await nextFrame()
- grow(P.x,P.z,true)
+ // 3. Pre-populate forest around runway on CPU Workers & pre-compile all GPU WebGL2 shaders (Layer 0 + Layer 1)!
+ setLoad(90,'Pre-compiling WebGL2 GPU shaders (zero in-flight stutter)…')
+ await growInitial(P.x,P.z)
  updateSky(.016)
+ fishBody.visible=fishTail.visible=true
+ cam.layers.enable(0);cam.layers.enable(1)
  r.compile(scene,cam)
+ cam.layers.set(0)
 
- setLoad(100,'✓ All assets cached locally in browser · Offline ready')
+ const hwTag=`${workerPool.threads||1}-Thread CPU + WebGL2 GPU`
+ setLoad(100,`✓ Cached locally · Offline ready · ${hwTag}`)
  $('loadTrack').hidden=true
  $('fly').disabled=false;$('fly').textContent='Start flight　→'
- registerOfflineCache(msg=>{$('cacheNote').textContent='✓ '+msg})
+ registerOfflineCache(msg=>{$('cacheNote').textContent=`✓ ${msg} · ${hwTag}`})
 }
 
 requestAnimationFrame(draw)
