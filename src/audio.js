@@ -10,7 +10,7 @@ const clamp=(x,a=0,b=1)=>max(a,min(b,x))
 export function createAudio(){
  let ctx=null,master=null,muted=false,active=false
  let engOsc1,engOsc2,propOsc,pulseOsc,pulseGain,engFilter,engGain,propGain
- let windFilter,windGain,buffetFilter,buffetGain,rollFilter,rollGain
+ let windFilter,windGain,buffetFilter,buffetGain,rollFilter,rollGain,rainFilter,rainGain
  let noiseBuf=null,lastStall=0
 
  function ensure(){
@@ -77,6 +77,12 @@ export function createAudio(){
   rollFilter.type='bandpass';rollFilter.frequency.value=115;rollFilter.Q.value=1.1
   rollGain=ctx.createGain();rollGain.gain.value=0
   makeNoise().connect(rollFilter);rollFilter.connect(rollGain);rollGain.connect(master)
+
+  // 6. Canopy & Airframe Rain Droplet Patter
+  rainFilter=ctx.createBiquadFilter()
+  rainFilter.type='bandpass';rainFilter.frequency.value=1250;rainFilter.Q.value=.65
+  rainGain=ctx.createGain();rainGain.gain.value=0
+  makeNoise().connect(rainFilter);rainFilter.connect(rainGain);rainGain.connect(master)
  }
 
  function syncMaster(){
@@ -97,7 +103,7 @@ export function createAudio(){
   return muted
  }
 
- function update({gas=0,boost=false,ias=0,gload=1,stall=0,onGround=false,onWater=false,underwater=false}){
+ function update({gas=0,boost=false,ias=0,gload=1,stall=0,onGround=false,onWater=false,underwater=false,rain=0}){
   if(!ctx||!active||muted)return
   const t=ctx.currentTime
   const power=clamp(gas+(boost?.28:0),0,1.28)
@@ -125,6 +131,10 @@ export function createAudio(){
   const rollAmt=onGround&&!underwater?clamp(ias/32,0,1.1):0
   rollFilter.frequency.setTargetAtTime(onWater?290+ias*5:95+ias*2.4,t,.12)
   rollGain.gain.setTargetAtTime(rollAmt*(onWater?.28:.20),t,.10)
+
+  // Airframe rain patter
+  rainFilter.frequency.setTargetAtTime(1050+spdNorm*550,t,.18)
+  rainGain.gain.setTargetAtTime(underwater?0:clamp(rain,0,1)*.30,t,.18)
  }
 
  function touchdown(sink=1.5,onWater=false){
@@ -185,8 +195,30 @@ export function createAudio(){
   })
  }
 
+ function thunder(power=1,delaySec=.4){
+  if(!ctx||muted||!noiseBuf)return
+  const t=ctx.currentTime+max(.05,delaySec)
+  // 1. Initial atmospheric crack + 2. Deep rolling alpine valley sub-bass rumble
+  const src=ctx.createBufferSource();src.buffer=noiseBuf;src.loop=true
+  const f=ctx.createBiquadFilter()
+  f.type='lowpass'
+  f.frequency.setValueAtTime(1150*clamp(power,.5,1.4),t)
+  f.frequency.exponentialRampToValueAtTime(165,t+.38)
+  f.frequency.exponentialRampToValueAtTime(58,t+2.9)
+  f.Q.value=2.1
+  const g=ctx.createGain()
+  const peak=.16*clamp(power,.4,1.35)
+  g.gain.setValueAtTime(.001,t)
+  g.gain.linearRampToValueAtTime(peak,t+.04)
+  g.gain.exponentialRampToValueAtTime(peak*.52,t+.28)
+  g.gain.linearRampToValueAtTime(peak*.68,t+.62) // Mountain valley echo roll!
+  g.gain.exponentialRampToValueAtTime(.0001,t+3.2)
+  src.connect(f);f.connect(g);g.connect(ctx.destination)
+  src.start(t);src.stop(t+3.3)
+ }
+
  return {
   get muted(){return muted},
-  setRunning,toggleMute,update,touchdown,flapSound,stallBeep,chime,
+  setRunning,toggleMute,update,touchdown,flapSound,stallBeep,chime,thunder,
  }
 }

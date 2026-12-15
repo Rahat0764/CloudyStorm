@@ -1,4 +1,4 @@
-<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover"><title>CloudyStorm • Alpine Passage</title>
+<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover"><meta name=theme-color content="#163758"><link rel=manifest href=manifest.webmanifest><title>CloudyStorm • Alpine Passage</title>
 <style>
 *{box-sizing:border-box;user-select:none;touch-action:none;-webkit-tap-highlight-color:transparent}
 body{margin:0;background:#163758;color:#f7fbff;font:14px/1.4 system-ui,-apple-system,sans-serif;overflow:hidden}
@@ -6,20 +6,30 @@ canvas,section{position:fixed;inset:0;width:100%;height:100%}
 #pfd{pointer-events:none;z-index:2}
 #hud{z-index:3}
 #menu{z-index:5;display:flex;flex-direction:column;justify-content:center;align-items:flex-start;padding:6vw;background:linear-gradient(95deg,#06182dd6 0%,#08203b94 46%,transparent 82%);text-shadow:0 2px 22px #041830aa}
-#bar{z-index:6}
+#bar{z-index:6;transition:opacity .22s}
+#bar.dim{opacity:.36}#bar.dim:hover,#bar.dim:active{opacity:1}
 button{cursor:pointer;color:#f7fbff;font:inherit;background:#0d243c78;backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);border:1px solid #ffffff42;border-radius:28px;padding:11px 17px;transition:background .16s,transform .1s,border-color .16s}
 button:hover{background:#163858aa;border-color:#ffffff78}
 button:active,button.on{background:#235680cc;border-color:#8ce8ff}
 button.on{color:#9ff7d2;box-shadow:0 0 14px #45e0a838}
-h1{font:italic 500 clamp(46px,7vw,124px)/.98 Georgia,serif;letter-spacing:-.06em;margin:10px 0 18px}
+button:disabled{opacity:.65;cursor:wait}
+h1{font:italic 500 clamp(46px,7vw,124px)/.98 Georgia,serif;letter-spacing:-.06em;margin:10px 0 16px}
 small{letter-spacing:.28em;font-weight:700;font-size:10px;color:#b8dcf8}
-p{max-width:375px;line-height:1.62;margin:0 0 20px;color:#e6f1fc}
+p{max-width:385px;line-height:1.6;margin:0 0 16px;color:#e6f1fc}
+#loadWrap{width:min(360px,82vw);margin:0 0 14px}
+#loadTrack{width:100%;height:5px;border-radius:6px;background:#ffffff24;overflow:hidden}
+#loadFill{width:8%;height:100%;border-radius:6px;background:linear-gradient(90deg,#6effb8,#8ce8ff);transition:width .2s ease}
+#cacheRow{display:flex;align-items:center;gap:10px;margin-top:6px;font-size:11.5px;color:#bfe4ff}
+#saveLocal{padding:4px 11px;font-size:11px;border-radius:14px;background:#11325299}
 #fly{background:linear-gradient(180deg,#fffef8,#e8dec6);color:#0f2d47;padding:14px 30px;font-weight:700;margin-right:8px;border:none;box-shadow:0 6px 24px #04132666}
-#fly:hover{background:#ffffff;transform:translateY(-1px)}
+#fly:hover:not(:disabled){background:#ffffff;transform:translateY(-1px)}
 #bar,#stats,#route,#tip,#pad,#power,#radarWrap{position:fixed;text-shadow:0 1px 5px #041b33}
-#bar{top:max(15px,env(safe-area-inset-top));right:3%;display:flex;gap:7px}
-#bar button{padding:0;width:42px;height:42px;font-size:17px;display:grid;place-items:center}
-#stats{left:3.2%;top:max(18px,env(safe-area-inset-top));font-variant-numeric:tabular-nums;font-size:15px;font-weight:700;padding:9px 14px;border-radius:16px;background:#0a21386b;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid #ffffff2b;line-height:1.45}
+#bar{top:max(15px,env(safe-area-inset-top));right:3%;display:flex;align-items:center;gap:6px}
+#bar button{padding:0;width:40px;height:40px;font-size:16px;display:grid;place-items:center}
+#bar button.hudbtn{width:auto;padding:0 12px;font-size:11px;font-weight:700;letter-spacing:.8px}
+#fps{height:34px;padding:0 11px;border-radius:18px;background:#081e3488;backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border:1px solid #ffffff30;display:flex;align-items:center;font-variant-numeric:tabular-nums;font-size:11.5px;font-weight:700;letter-spacing:.6px;color:#7dffbe;pointer-events:none}
+#stats{left:3.2%;top:max(18px,env(safe-area-inset-top));font-variant-numeric:tabular-nums;font-size:15px;font-weight:700;padding:9px 14px;border-radius:16px;background:#0a21386b;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid #ffffff2b;line-height:1.45;transition:padding .18s,font-size .18s}
+#stats.min{padding:6px 12px;font-size:13.5px;border-radius:20px;background:#081e3458}
 #stats span{font-size:10px;font-weight:600;letter-spacing:.9px;opacity:.78}
 #stats b.pill{display:inline-block;font-size:9.5px;letter-spacing:.9px;padding:1px 6px;border-radius:8px;background:#1f5175aa;border:1px solid #8ad8ff66;color:#bff4ff;margin-left:4px;vertical-align:1px}
 #stats b.pill.ok{background:#185947bb;border-color:#6effb888;color:#a8ffcf}
@@ -40,30 +50,34 @@ i{position:absolute;left:50%;top:50%;width:42px;height:42px;background:#ffffff96
 #lever{width:38px;height:29px}
 #power b{position:absolute;bottom:4px;left:0;width:100%}
 [hidden]{display:none!important}
-#hint{font-size:12px;margin-top:18px;opacity:.92;max-width:430px;color:#cce2f6}
-#settings{display:flex;gap:7px;flex-wrap:wrap;max-width:480px}
+#hint{font-size:12px;margin-top:16px;opacity:.92;max-width:440px;color:#cce2f6}
+#settings{display:flex;gap:7px;flex-wrap:wrap;max-width:500px}
 #rudder{position:fixed;left:6%;bottom:calc(max(6%,env(safe-area-inset-bottom)) + 132px);display:flex;gap:18px}
 #rudder button{width:50px;height:38px;padding:0}
 @media(max-width:760px){
- #settings button{padding:10px 13px}#settings{max-width:340px}
- #stats{font-size:13px;top:max(14px,env(safe-area-inset-top));left:3%;padding:7px 10px;max-width:210px;line-height:1.38}
- #bar{gap:4px;top:max(14px,env(safe-area-inset-top))}#bar button{width:36px;height:36px;font-size:15px}
- #radarWrap{top:calc(max(14px,env(safe-area-inset-top)) + 46px);bottom:auto;right:3%;width:94px;height:94px}
+ #settings button{padding:9px 12px}#settings{max-width:350px}
+ #stats{font-size:13px;top:max(14px,env(safe-area-inset-top));left:3%;padding:7px 10px;max-width:195px;line-height:1.38}
+ #bar{gap:4px;top:max(14px,env(safe-area-inset-top));right:2.5%}
+ #bar button{width:34px;height:34px;font-size:14px}
+ #bar button.hudbtn{padding:0 9px;font-size:10px}
+ #fps{height:30px;padding:0 8px;font-size:10.5px}
+ #radarWrap{top:calc(max(14px,env(safe-area-inset-top)) + 44px);bottom:auto;right:3%;width:92px;height:92px}
  #route{top:auto;bottom:calc(max(6%,env(safe-area-inset-bottom)) + 150px);font-size:11.5px;padding:6px 13px}
- #menu{justify-content:flex-end;padding-bottom:8vh;background:linear-gradient(0deg,#06192fe0,transparent 78%)}
+ #menu{justify-content:flex-end;padding-bottom:7vh;background:linear-gradient(0deg,#06192fe0,transparent 80%)}
  #hint{margin-bottom:0}#tip{bottom:calc(max(6%,env(safe-area-inset-bottom)) + 190px)}
 }
 @media(max-height:520px){
- #menu{justify-content:center;padding:4vw}h1{font-size:46px;margin:6px 0}p{margin-bottom:10px}#hint{margin-top:10px}
+ #menu{justify-content:center;padding:3.5vw}h1{font-size:44px;margin:4px 0}p{margin-bottom:8px}#hint{margin-top:8px}
+ #loadWrap{margin-bottom:8px}
  #route{top:max(12px,env(safe-area-inset-top));bottom:auto}
- #radarWrap{top:calc(max(12px,env(safe-area-inset-top)) + 44px);bottom:auto;right:3%;width:90px;height:90px}
+ #radarWrap{top:calc(max(12px,env(safe-area-inset-top)) + 42px);bottom:auto;right:3%;width:88px;height:88px}
  #tip{bottom:4%;max-width:44%}
 }
 body.turn{position:fixed;top:0;left:100vw;width:100vh;height:100vw;transform-origin:0 0;transform:rotate(90deg)}
 body.turn #menu{justify-content:center;padding:4vh;background:linear-gradient(90deg,#061a36d8,transparent 80%)}
 body.turn #settings{max-width:76vh}body.turn #hint{margin-top:9px}
 body.turn #tip{bottom:4%;max-width:40%}
-@media(max-height:500px){#settings button{padding:9px 12px}#settings{max-width:85vw}#hint{font-size:11px}}
+@media(max-height:500px){#settings button{padding:8px 11px}#settings{max-width:85vw}#hint{font-size:11px}}
 </style>
 <canvas id=pfd hidden></canvas>
 <section id=hud hidden>
@@ -80,6 +94,33 @@ body.turn #tip{bottom:4%;max-width:40%}
   <div id=rudder hidden><button id=rudL aria-label="Rudder left">◀</button><button id=rudR aria-label="Rudder right">▶</button></div>
  </div>
 </section>
-<section id=menu><small>01　/　ALPINE PASSAGE</small><h1>CloudyStorm</h1><p id=desc>Climb above the valley. Follow the golden rings or drift wherever the clouds take you.</p><div id=settings><button id=fly disabled>Preparing sky…</button><button id=mode>Ring route</button><button id=light>Day cycle</button><button id=weather>Natural</button><button id=assist>Assist: On</button><button id=quality>Auto</button><button id=reset hidden>Restart</button></div><p id=hint></p></section>
-<div id=bar><button id=daynight aria-label="Day sunset night">☀</button><button id=sound aria-label="Toggle sound">♪</button><button id=fs aria-label="Fullscreen">⛶</button><button id=camera hidden aria-label="Change camera">◉</button><button id=clean hidden aria-label="Hide instruments">◌</button><button id=pause hidden aria-label="Pause">Ⅱ</button></div>
+<section id=menu>
+ <small>01　/　ALPINE PASSAGE</small>
+ <h1>CloudyStorm</h1>
+ <p id=desc>Climb above the valley. Follow the golden rings or drift wherever the clouds, rain, thunder and alpine snow take you.</p>
+ <div id=loadWrap>
+  <div id=loadTrack><div id=loadFill></div></div>
+  <div id=cacheRow><span id=cacheNote>Preparing & caching world locally…</span><button id=saveLocal type=button title="Download standalone offline HTML file">⬇ Save Offline</button></div>
+ </div>
+ <div id=settings>
+  <button id=fly disabled>Caching world…</button>
+  <button id=mode>Ring route</button>
+  <button id=light>Day cycle</button>
+  <button id=weather>Dynamic</button>
+  <button id=assist>Assist: On</button>
+  <button id=quality>Auto</button>
+  <button id=reset hidden>Restart</button>
+ </div>
+ <p id=hint></p>
+</section>
+<div id=bar>
+ <div id=fps aria-label="Real-time FPS">-- FPS</div>
+ <button id=wbtn aria-label="Cycle weather" title="Weather: Dynamic / Clear / Rain / Thunder / Snow">☁</button>
+ <button id=daynight aria-label="Day sunset night" title="Time of day">☀</button>
+ <button id=sound aria-label="Toggle sound" title="Sound">♪</button>
+ <button id=fs aria-label="Fullscreen" title="Fullscreen">⛶</button>
+ <button id=camera hidden aria-label="Change camera" title="Camera view (C)">◉</button>
+ <button id=clean hidden aria-label="Switch HUD mode" title="HUD mode: Full / Minimal / Vector / Off (H)" class=hudbtn>HUD: Full</button>
+ <button id=pause hidden aria-label="Pause" title="Pause">Ⅱ</button>
+</div>
 <script>/*GAME*/</script></html>

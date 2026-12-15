@@ -18,24 +18,33 @@ const GEAR=[
 const HULL=[[-5.53,1.19,-.18],[5.53,1.19,-.18],[0,-.2,-2.65],[0,-.62,0],[0,1.55,4.1],[0,0,4.4],[0,1.1,0]].map(a=>new V(...a))
 
 export const WEATHER=[
- {name:'Natural',wind:5,gust:1.2,thermal:1.4,natural:true},
- {name:'Calm',wind:1,gust:.2,thermal:.4},
- {name:'Breezy',wind:5,gust:1.2,thermal:1.4},
- {name:'Storm',wind:13,gust:4.2,thermal:2.4},
+ {name:'Dynamic',wind:5,gust:1.2,thermal:1.3,rain:0,snow:0,thunder:0,overcast:0,dynamic:true},
+ {name:'Clear',wind:3.5,gust:.7,thermal:1.5,rain:0,snow:0,thunder:0,overcast:0},
+ {name:'Rain',wind:7.5,gust:2.0,thermal:.5,rain:.88,snow:0,thunder:0,overcast:.68},
+ {name:'Thunder',wind:12.5,gust:3.8,thermal:2.0,rain:1,snow:0,thunder:1,overcast:.94},
+ {name:'Snowfall',wind:4.5,gust:1.1,thermal:.3,rain:0,snow:1,thunder:0,overcast:.58},
+ {name:'Calm',wind:1,gust:.2,thermal:.4,rain:0,snow:0,thunder:0,overcast:0},
 ]
 
 // Surface wind blows down the runway from the north, so takeoff is into wind.
 export function createAtmosphere(height){
  let weather=0,t=0,age=0
- const now={name:'Natural',wind:1,gust:.2,thermal:.8}
- // Ease toward the chosen weather. Natural rises and falls, with real lulls.
+ const now={name:'Dynamic',wind:2,gust:.4,thermal:1,rain:0,snow:0,thunder:0,overcast:0}
+ // Ease toward the chosen weather. Dynamic evolves smoothly across Clear -> Rain -> Thunder -> Snowfall!
  function breathe(dt){
-  const w=WEATHER[weather];age+=dt
+  let w=WEATHER[weather];age+=dt
   let k=1
-  if(w.natural){const c=.5-.5*cos(age*2*PI/150)+.18*sin(age*.11);k=clamp((c-.3)*1.8,.06,1.3)}
-  const ease=1-exp(-dt/4)
+  if(w.dynamic){
+   // 220-second alpine weather cycle: Clear -> Breezy -> Rain -> Thunder -> Snowfall -> Clear
+   const stages=[WEATHER[1],WEATHER[2],WEATHER[3],WEATHER[4]]
+   const slot=(age/52)%stages.length,idx=floor(slot)
+   w=stages[idx]
+   const c=.5-.5*cos(age*2*PI/130);k=clamp(.65+c*.5,.4,1.2)
+  }
+  const ease=1-exp(-dt/3.2)
   for(const key of ['wind','gust','thermal'])now[key]+=(w[key]*k-now[key])*ease
-  now.name=w.name
+  for(const key of ['rain','snow','thunder','overcast'])now[key]+=((w[key]||0)-now[key])*ease
+  now.name=WEATHER[weather].name
  }
  const gust=new V(),wind=new V()
  let seed=9137

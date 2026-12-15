@@ -7,7 +7,7 @@ const clamp=(x,a=0,b=1)=>max(a,min(b,x))
 export function createHud({pfdCanvas,radarCanvas,roadAt,gates,L}){
  const pctx=pfdCanvas.getContext('2d')
  const rctx=radarCanvas.getContext('2d')
- let pw=0,ph=0,rw=0,rh=0,dpr=1
+ let pw=0,ph=0,rw=0,rh=0,dpr=1,lastRadar=-1,wasRadarVis=false
 
  function resize(){
   dpr=min(window.devicePixelRatio||1,2)
@@ -28,8 +28,7 @@ export function createHud({pfdCanvas,radarCanvas,roadAt,gates,L}){
 
   pctx.save()
   pctx.lineCap='round';pctx.lineJoin='round'
-  pctx.shadowColor='rgba(4,16,28,.55)'
-  pctx.shadowBlur=4*dpr
+  // Zero CPU software shadowBlur — crisp aviation vector contrast instead!
 
   // 1. Central Aircraft Boresight Reference (miniature gold-ivory wings)
   const bw=18*dpr*max(.75,scale)
@@ -170,8 +169,14 @@ export function createHud({pfdCanvas,radarCanvas,roadAt,gates,L}){
  }
 
  function drawRadar({pos,yaw,gate,free,wind,clock,visible}){
+  if(!visible||rw<20){
+   if(wasRadarVis){rctx.clearRect(0,0,rw,rh);wasRadarVis=false}
+   return
+  }
+  wasRadarVis=true
+  if(abs(clock-lastRadar)<.045)return
+  lastRadar=clock
   rctx.clearRect(0,0,rw,rh)
-  if(!visible||rw<20)return
   const cx=rw*.5,cy=rh*.5,rad=min(rw,rh)*.5-2*dpr
   const wx=pos.x-L*round(pos.x/L),wz=pos.z-L*round(pos.z/L)
   const rwyDist=hypot(wx-865,wz+3350)

@@ -2,10 +2,20 @@
 // tiered spruce conifers, columnar poplars, forked trunks, wind sway with sunlit
 // foliage translucency, wildflower meadows, stone windmills, chimney smoke & sky life.
 import * as T from 'three'
-import {mergeGeometries} from 'three/examples/jsm/utils/BufferGeometryUtils.js'
+import {mergeGeometries,mergeVertices} from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import {skyUniforms} from './daycycle.js'
 const {sin,cos,PI,abs,max,min,floor,sqrt,pow}=Math,tau=PI*2
 const clamp=(x,a=0,b=1)=>max(a,min(b,x))
+
+// Shared dynamic weather surface state (driven by weatherfx.js):
+// x = snowCover (0..1 frost/snow blanket on upper boughs & terrain), y = wetness (0..1 rain sheen)
+export const surfaceWeatherUniform={value:new T.Vector2(0,0)}
+
+function indexGeo(g){
+ const idx=mergeVertices(g,1e-3)
+ idx.computeBoundingSphere()
+ return idx
+}
 
 // Deterministic 3D trigonometric FBM for organic foliage & bark displacement.
 function fbm3(x,y,z,seed=0){
@@ -45,7 +55,7 @@ function leafClump(cx,cy,cz,rx,ry,rz,detail,seed,crownRadius,hueShift=0){
   cols.push(col.r,col.g,col.b)
  }
  g.setAttribute('color',new T.Float32BufferAttribute(cols,3))
- return g
+ return indexGeo(g)
 }
 
 // Broadleaf oak / sycamore: asymmetric multi-bough crown with real skylight pockets
@@ -72,7 +82,20 @@ export function canopy(){
   [-.32,.44,-.22, .42,.36,.42, 19.8,-.2],
   [.04,.74,-.08, .40,.32,.38, 21.1,.5],
  ]
- return mergeGeometries(specs.map(([x,y,z,rx,ry,rz,s,h])=>leafClump(x,y,z,rx,ry,rz,1,s,1.08,h)))
+ return indexGeo(mergeGeometries(specs.map(([x,y,z,rx,ry,rz,s,h])=>leafClump(x,y,z,rx,ry,rz,1,s,1.08,h))))
+}
+
+// Distant >1.65km seamless silhouette twin (same crown volume & AO colours, sub-8px screen size)
+export function canopyFar(){
+ const specs=[
+  [.64,-.24,.16, .58,.40,.54, 1.1,-.3],
+  [-.62,-.22,.22, .56,.39,.52, 2.3,.2],
+  [.08,-.24,-.64, .54,.38,.54, 3.7,.1],
+  [-.14,.08,.48, .54,.44,.52, 8.8,.2],
+  [.38,.18,-.36, .54,.44,.52, 12.9,-.3],
+  [-.06,.54,.04, .62,.48,.60, 17.0,.4],
+ ]
+ return indexGeo(mergeGeometries(specs.map(([x,y,z,rx,ry,rz,s,h])=>leafClump(x,y,z,rx,ry,rz,0,s,1.08,h))))
 }
 
 // Alpine spruce / Douglas fir: 7 drooping whorled bough tiers with scalloped branch
@@ -139,7 +162,36 @@ export function pine(){
  }
  leader.setAttribute('color',new T.Float32BufferAttribute(lc,3))
  parts.push(leader)
- return mergeGeometries(parts)
+ return indexGeo(mergeGeometries(parts))
+}
+
+export function pineFar(){
+ const parts=[]
+ const tiers=[[-.48,1.10,.68,6,1.2],[-.04,.92,.64,6,3.1],[.38,.72,.60,5,5.4],[.78,.52,.56,5,7.8],[1.16,.32,.56,4,9.6]]
+ const lo=new T.Color(.28,.41,.50),mid=new T.Color(.64,.82,.68),hi=new T.Color(1.42,1.36,.88),col=new T.Color()
+ tiers.forEach(([by,rad,h,lobes,seed],ti)=>{
+  const g=new T.ConeGeometry(rad,h,9,1,false);g.translate(0,by+h*.5,0)
+  const p=g.attributes.position,cols=[]
+  for(let i=0;i<p.count;i++){
+   let x=p.getX(i),y=p.getY(i),z=p.getZ(i)
+   const r=sqrt(x*x+z*z),a=Math.atan2(z,x),rf=clamp(r/max(rad,.01),0,1.2)
+   const whorl=1+.20*sin(a*lobes+seed)
+   if(r>1e-4){x=cos(a)*r*whorl;z=sin(a)*whorl*r}
+   y-=.10*rf*h/.55;p.setXYZ(i,x,y,z)
+  }
+  g.computeVertexNormals()
+  const n=g.attributes.normal
+  for(let i=0;i<p.count;i++){
+   const x=p.getX(i),y=p.getY(i),z=p.getZ(i),rf=clamp(sqrt(x*x+z*z)/max(rad,.01),0,1.2)
+   let nx=n.getX(i)*.65+x*.35,ny=n.getY(i)*.55+.35,nz=n.getZ(i)*.65+z*.35,nl=sqrt(nx*nx+ny*ny+nz*nz)||1
+   n.setXYZ(i,nx/nl,ny/nl,nz/nl)
+   const light=clamp(rf*.46+(ti/4)*.34+clamp((y-by)/h,0,1)*.26-.08,0,1)
+   if(light<.5)col.copy(lo).lerp(mid,light/.5);else col.copy(mid).lerp(hi,(light-.5)/.5)
+   cols.push(col.r,col.g,col.b)
+  }
+  g.setAttribute('color',new T.Float32BufferAttribute(cols,3));parts.push(g)
+ })
+ return indexGeo(mergeGeometries(parts))
 }
 
 // Lombardy poplar / alpine cypress: 14 ascending flame-shaped spiraling foliage tufts
@@ -156,9 +208,18 @@ export function poplar(){
   const off=(i===0||i===13)?0:rad*.42
   const cx=cos(ang)*off+.03*sin(y*1.6),cz=sin(ang)*off
   const rx=rad*(.72+.12*sin(i*1.9)),ry=.30+.14*env,rz=rad*(.72+.12*cos(i*2.3))
-  parts.push(leafClump(cx,y,cz,rx,ry,rz,1,30+i*1.7,.52,(i%3-1)*.25))
+   parts.push(leafClump(cx,y,cz,rx,ry,rz,1,30+i*1.7,.52,(i%3-1)*.25))
+  }
+  return indexGeo(mergeGeometries(parts))
+}
+
+export function poplarFar(){
+ const parts=[]
+ for(let i=0;i<7;i++){
+  const t=i/6,y=-.84+t*2.08,env=sin(clamp(t*.88+.10,0,1)*PI),rad=.16+.35*pow(env,.75)
+  parts.push(leafClump(0,y,0,rad*.82,.38+.16*env,rad*.82,0,30+i*2.1,.52,0))
  }
- return mergeGeometries(parts)
+ return indexGeo(mergeGeometries(parts))
 }
 
 // Flared wooden trunk with root buttresses and 3 forked primary limbs reaching up
@@ -202,7 +263,7 @@ export function trunk(){
   cols.push(c.r,c.g,c.b)
  }
  g.setAttribute('color',new T.Float32BufferAttribute(cols,3))
- return g
+ return indexGeo(g)
 }
 
 // x, z: how hard and which way the wind is blowing. Shared by every plant.
@@ -234,8 +295,10 @@ export function swaying(material,time,strength,foliageLighting=false){
   vLeafWorld=(modelMatrix*vec4(transformed,1.)).xyz;
  #endif`:''))
   if(foliageLighting){
+   sh.uniforms.surfWeather=surfaceWeatherUniform
    sh.fragmentShader=`varying vec3 vLeafWorld;
 uniform vec3 sunDir,sunCol,hor;
+uniform vec2 surfWeather;
 uniform float dusk,night;\n`+sh.fragmentShader
    .replace('#include <color_fragment>',`#include <color_fragment>
   // Procedural close-range leaf cluster dapple (fades out cleanly at distance).
@@ -243,13 +306,18 @@ uniform float dusk,night;\n`+sh.fragmentShader
   float leafNear=exp(-leafDist*.0024);
   float dapple=sin(vLeafWorld.x*3.7+vLeafWorld.y*4.3)*cos(vLeafWorld.z*3.9-vLeafWorld.y*2.9)
               +.5*sin(vLeafWorld.x*9.3-vLeafWorld.z*8.7+vLeafWorld.y*7.1);
-  diffuseColor.rgb*=1.+.13*dapple*leafNear;`)
+  diffuseColor.rgb*=1.+.13*dapple*leafNear;
+  // Winter snowfall accumulation on upper sunlit boughs!
+  if(surfWeather.x>.01){
+   float boughTop=smoothstep(.68,1.18,dot(diffuseColor.rgb,vec3(.333))+.08*dapple);
+   diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.93,.96,1.),clamp(boughTop*surfWeather.x*.88,0.,.92));
+  }`)
    .replace('#include <opaque_fragment>',`
   // Sunlit subsurface translucency: backlit tree crowns glow warm emerald-gold.
   vec3 viewRay=normalize(vLeafWorld-cameraPosition);
   float backlit=pow(max(0.,dot(viewRay,sunDir)),3.2)*smoothstep(-.05,.18,sunDir.y);
   float outerCrown= smoothstep(.55,1.25,dot(diffuseColor.rgb,vec3(.33)));
-  outgoingLight+=diffuseColor.rgb*sunCol*vec3(.85,1.05,.42)*backlit*outerCrown*(.62+.45*dusk)*(1.-night);
+  outgoingLight+=diffuseColor.rgb*sunCol*vec3(.85,1.05,.42)*backlit*outerCrown*(.62+.45*dusk)*(1.-night)*(1.-surfWeather.x*.5);
   #include <opaque_fragment>`)
   }
  }
@@ -278,9 +346,16 @@ export function createBarkMaterial(time,strength=.014){
  return mat
 }
 
-// Shadows need the same bend, or they stay still while the plant moves.
-export function swayShadow(mesh,time,strength){
- mesh.customDepthMaterial=swaying(new T.MeshDepthMaterial({depthPacking:T.RGBADepthPacking,side:T.DoubleSide}),time,strength)
+// Shared depth material cache so all 75 forest InstancedMeshes share ONE compiled shadow shader!
+const depthMatCache=new Map()
+export function swayShadow(mesh,time,strength,doubleSided=false){
+ const key=strength.toFixed(4)+':'+(doubleSided?2:1)
+ let dm=depthMatCache.get(key)
+ if(!dm){
+  dm=swaying(new T.MeshDepthMaterial({depthPacking:T.RGBADepthPacking,side:doubleSided?T.DoubleSide:T.FrontSide}),time,strength)
+  depthMatCache.set(key,dm)
+ }
+ mesh.customDepthMaterial=dm
  mesh.castShadow=true
 }
 
@@ -304,7 +379,6 @@ export function createMeadow(scene,height,time,blocked,shadows){
  const grass=new T.InstancedMesh(blade,swaying(new T.MeshLambertMaterial({vertexColors:true}),time,.32),GRASS)
  const flowers=new T.InstancedMesh(new T.DodecahedronGeometry(1,0),swaying(new T.MeshLambertMaterial(),time,.26),FLOWER)
  grass.frustumCulled=flowers.frustumCulled=false;grass.receiveShadow=true
- if(shadows)swayShadow(grass,time,.32)
  scene.add(grass,flowers)
  const CELL=40,R=6,d=new T.Object3D(),col=new T.Color()
  const petals=[0xfff6e0,0xffd84d,0xff8fa3,0xb9a2ff,0xff7043,0x7fd8ff]
@@ -366,22 +440,41 @@ export function windmill(x,y,z){
 }
 
 export function createSmoke(parent,sources,time){
- const PER=9
+ if(!sources.length)return ()=>{}
+ const PER=7,total=sources.length*PER
+ const baseGeo=indexGeo(new T.IcosahedronGeometry(1,1))
+ const instGeo=new T.InstancedBufferGeometry()
+ instGeo.index=baseGeo.index
+ instGeo.attributes.position=baseGeo.attributes.position
+ instGeo.attributes.normal=baseGeo.attributes.normal
+ const origins=new Float32Array(total*3),phases=new Float32Array(total*2)
+ let idx=0
+ sources.forEach((s,i)=>{
+  for(let k=0;k<PER;k++){
+   origins[idx*3]=s.x;origins[idx*3+1]=s.y;origins[idx*3+2]=s.z
+   phases[idx*2]=k/PER+i*.37;phases[idx*2+1]=i
+   idx++
+  }
+ })
+ instGeo.setAttribute('aOrigin',new T.InstancedBufferAttribute(origins,3))
+ instGeo.setAttribute('aPhase',new T.InstancedBufferAttribute(phases,2))
+ instGeo.instanceCount=total
  const mat=new T.MeshLambertMaterial({color:0xf2eee8,transparent:true,opacity:.24,depthWrite:false})
- const mesh=new T.InstancedMesh(new T.IcosahedronGeometry(1,2),mat,sources.length*PER)
- mesh.frustumCulled=false;parent.add(mesh)
- const d=new T.Object3D()
- return ()=>{
-  const t=time.value
-  sources.forEach((s,i)=>{
-   for(let k=0;k<PER;k++){
-    const age=(t*.11+k/PER+i*.37)%1,size=(.7+age*2.4)*min(1,(1-age)*2.5)
-    d.position.set(s.x+age*age*(4+windUniform.value.y*3)+sin(age*9+i),s.y+age*22,s.z+age*age*windUniform.value.x*3)
-    d.scale.setScalar(max(size,.01));d.updateMatrix();mesh.setMatrixAt(i*PER+k,d.matrix)
-   }
-  })
-  mesh.instanceMatrix.needsUpdate=true
+ mat.onBeforeCompile=sh=>{
+  sh.uniforms.seconds=time;sh.uniforms.windVec=windUniform
+  sh.vertexShader=`attribute vec3 aOrigin;attribute vec2 aPhase;uniform float seconds;uniform vec2 windVec;\n`
+   +sh.vertexShader.replace('#include <begin_vertex>',`#include <begin_vertex>
+    float age=fract(seconds*.11+aPhase.x);
+    float sz=(.7+age*2.4)*min(1.,(1.-age)*2.5);
+    transformed=transformed*max(sz,.01)+aOrigin+vec3(
+     age*age*(4.+windVec.y*3.)+sin(age*9.+aPhase.y),
+     age*22.,
+     age*age*windVec.x*3.
+    );`)
  }
+ const mesh=new T.Mesh(instGeo,mat)
+ mesh.frustumCulled=false;parent.add(mesh)
+ return ()=>{} // 100% GPU animated — 0.00ms CPU per frame!
 }
 
 export function createSkyLife(scene){

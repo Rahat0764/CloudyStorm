@@ -120,13 +120,14 @@ export function createPost(renderer,{mobile=false}={}){
    uUnderwater:{value:0},
    uTime:{value:0},
    uNight:{value:0},
+   uFlash:{value:0},
   },
   vertexShader:VERT,
   fragmentShader:`
    uniform sampler2D tScene,tBloom;
    uniform vec2 uSunUv;
    uniform vec3 uSunCol;
-   uniform float uGodRay,uBloom,uSpeed,uUnderwater,uTime,uNight;
+   uniform float uGodRay,uBloom,uSpeed,uUnderwater,uTime,uNight,uFlash;
    varying vec2 vUv;
    void main(){
     vec2 uv=vUv;
@@ -154,9 +155,10 @@ export function createPost(renderer,{mobile=false}={}){
      col=texture2D(tScene,uv).rgb;
     }
 
-    // Add silky dual-radius HDR bloom
+    // Add silky dual-radius HDR bloom (+ electric storm flash brilliance)
     vec3 bloom=texture2D(tBloom,uv).rgb;
-    col+=bloom*uBloom;
+    col+=bloom*(uBloom+uFlash*.16);
+    if(uFlash>.01)col+=vec3(.58,.72,1.05)*uFlash*.085;
 
     // Screen-space crepuscular sun shafts (10-tap radial march across bloom buffer)
     if(uGodRay>.004){
@@ -206,15 +208,15 @@ export function createPost(renderer,{mobile=false}={}){
   renderer.getDrawingBufferSize(drawSize)
   const w=max(2,drawSize.x),h=max(2,drawSize.y)
   rtScene.setSize(w,h)
-  const w1=max(2,w>>1),h1=max(2,h>>1)
-  const w2=max(2,w>>2),h2=max(2,h>>2)
+  const w1=max(2,(w/3)|0),h1=max(2,(h/3)|0)
+  const w2=max(2,(w/6)|0),h2=max(2,(h/6)|0)
   rtBloomA.setSize(w1,h1)
   rtBloomB.setSize(w2,h2)
   rtBloomC.setSize(w1,h1)
  }
  resize()
 
- function render(scene,camera,{sunDir,sunCol,dusk=0,night=0,speed=0,underwater=false,time=0,enabled=true}={}){
+ function render(scene,camera,{sunDir,sunCol,dusk=0,night=0,speed=0,underwater=false,time=0,flash=0,enabled=true}={}){
   if(!enabled){
    renderer.setRenderTarget(null)
    renderer.render(scene,camera)
@@ -271,6 +273,7 @@ export function createPost(renderer,{mobile=false}={}){
   compMat.uniforms.uUnderwater.value=underwater?1:0
   compMat.uniforms.uTime.value=time
   compMat.uniforms.uNight.value=night
+  compMat.uniforms.uFlash.value=flash
   renderer.setRenderTarget(null)
   renderer.render(postScene,orthoCam)
  }

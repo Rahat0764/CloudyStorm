@@ -338,9 +338,30 @@ export function createWorld({scene,settlements,height,roadAt,L}){
  }
 
  const carDummy=new T.Object3D()
+ // Pre-baked O(1) highway geometry lookup table (eliminates 104 per-frame height() octaves!)
+ const ROAD_N=4096,roadStep=L/ROAD_N
+ const lutX=new Float32Array(ROAD_N),lutYaw=new Float32Array(ROAD_N)
+ const lutYP=new Float32Array(ROAD_N),lutYN=new Float32Array(ROAD_N)
+ for(let i=0;i<ROAD_N;i++){
+  const z=-L*.5+i*roadStep,xc=roadAt(z)
+  const yaw=atan2((roadAt(z+4)-roadAt(z-4))/8,1)
+  lutX[i]=xc;lutYaw[i]=yaw
+  lutYP[i]=height(xc-cos(yaw)*3.3,z+sin(yaw)*3.3)
+  lutYN[i]=height(xc+cos(yaw)*3.3,z-sin(yaw)*3.3)
+ }
+ const sampleLane=(z,posDir)=>{
+  const u=((z+L*.5)/roadStep%ROAD_N+ROAD_N)%ROAD_N
+  const i0=u|0,i1=(i0+1)&4095,f=u-i0
+  const arr=posDir?lutYP:lutYN
+  return arr[i0]*(1-f)+arr[i1]*f
+ }
 
- function update({dt,clock,playerPos,windVec,windSpeed=4,night=0,dusk=0}){
-  const lightsOn=clamp(night*1.4+dusk*.85,0,1)
+ function update({dt,clock,playerPos,windVec,windSpeed=4,night=0,dusk=0,wetness=0}){
+  const lightsOn=clamp(night*1.4+dusk*.85+wetness*.35,0,1)
+  // Wet runway & apron mirror sheen during Rain / Thunderstorm!
+  rwyMat.roughness=.82-wetness*.64
+  rwyMat.metalness=.04+wetness*.18
+  apronMat.roughness=.84-wetness*.64
 
   // ATC rotating beacon, radar & warm interior lights
   radar.rotation.y=clock*1.35
@@ -388,27 +409,26 @@ export function createWorld({scene,settlements,height,roadAt,L}){
    sockSegs[s].rotation.y=cos(clock*(4.3+wMag*.35)-s*.9)*(.025+.05*inflate)
   }
 
-  // Update Two-Way Valley Highway Traffic
+  // Update Two-Way Valley Highway Traffic (O(1) pre-baked road table)
   let hi=0,ti=0
   for(let i=0;i<CAR_COUNT;i++){
    const c=cars[i]
    let z=c.z+clock*c.speed*c.dir
    z-=L*Math.round(z/L)
-   const xCenter=roadAt(z)
-   const dxDz=(roadAt(z+4)-roadAt(z-4))/8
-   const roadYaw=atan2(dxDz,1)+(c.dir>0?0:PI)
-   // Offset into right-hand lane relative to travel direction
+   const idx=(((z+L*.5)/roadStep|0)%ROAD_N+ROAD_N)&4095
+   const baseYaw=lutYaw[idx]
+   const roadYaw=baseYaw+(c.dir>0?0:PI)
    const laneOff=3.3
-   const x=xCenter-cos(roadYaw)*laneOff,zLane=z+sin(roadYaw)*laneOff
-   const y=height(x,zLane)
-   // Hide vehicles where highway climbs into unpaved alpine peaks or crosses deep water
+   const x=lutX[idx]-cos(roadYaw)*laneOff,zLane=z+sin(roadYaw)*laneOff
+   const posDir=c.dir>0
+   const y=sampleLane(z,posDir)
    if(y<12||y>220){
     carDummy.position.set(0,-9999,0);carDummy.scale.setScalar(.001);carDummy.updateMatrix()
     carBody.setMatrixAt(i,carDummy.matrix);carCabin.setMatrixAt(i,carDummy.matrix)
     for(let k=0;k<2;k++){headMesh.setMatrixAt(hi++,carDummy.matrix);tailMesh.setMatrixAt(ti++,carDummy.matrix)}
     continue
    }
-   const slopePitch=atan2(height(x+sin(roadYaw)*3,zLane+cos(roadYaw)*3)-y,3)
+   const slopePitch=atan2(sampleLane(z+(posDir?3:-3),posDir)-y,3)
    carDummy.position.set(x,y+.72*(c.truck?1.35:1),zLane)
    carDummy.rotation.set(-slopePitch,roadYaw,0,'YXZ')
    carDummy.scale.set(c.truck?1.18:1,c.truck?1.55:1,c.truck?1.85:1)
