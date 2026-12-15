@@ -228,14 +228,16 @@ export function buildAircraft(scene,craft){
   o.quaternion.setFromUnitVectors(new V(0,1,0),d.normalize());return o
  }
 
- // 1. Sculpted Fuselage & Cowling (squared-oval cabin tapering smoothly to tailcone)
+ // 1. Sculpted Fuselage & Cowling (squared-oval cabin with lowered window sill so wrap-around glass reveals full cockpit!)
  add(fuselageLoft([
   [-2.38,.18,.18,-.01,2.0],
   [-2.24,.38,.36,-.01,2.1],
   [-1.78,.50,.47,.00,2.35],
-  [-1.08,.56,.54,.01,2.65],
-  [-.35,.57,.57,.03,2.85],
-  [.58,.56,.56,.03,2.80],
+  [-1.22,.54,.47,-.04,2.55],
+  [-1.02,.56,.35,-.19,2.75],
+  [-.35,.57,.35,-.19,2.85],
+  [.58,.56,.35,-.18,2.80],
+  [.94,.50,.44,-.02,2.55],
   [1.45,.43,.44,.05,2.45],
   [2.55,.28,.31,.10,2.20],
   [3.65,.16,.21,.15,2.05],
@@ -303,11 +305,11 @@ export function buildAircraft(scene,craft){
 
  // 3. Wrap-Around Tinted Windscreen, Side Windows & Cabin Framing
  const canopyGeo=fuselageLoft([
-  [-1.22,.44,.16,.36,2.2],
-  [-.82,.52,.39,.44,2.4],
-  [-.15,.53,.43,.48,2.5],
-  [.68,.49,.38,.46,2.4],
-  [1.28,.38,.22,.37,2.2],
+  [-1.24,.47,.14,.46,2.2],
+  [-.98,.54,.37,.52,2.45],
+  [-.20,.55,.37,.53,2.55],
+  [.58,.54,.36,.53,2.45],
+  [.96,.48,.24,.64,2.3],
  ],32)
  add(canopyGeo,glass,0,0,0,craft,false)
  // Cabin window pillars / roof frame
@@ -666,6 +668,7 @@ export function buildAircraft(scene,craft){
 
  return {
   prop,beacon,animate,spawnTouchdownSmoke,
-  cockpitEye:new V(-.22,.40,-.22), // Pilot's eye position inside cabin!
+  setCockpit(on){glass.opacity=on?.11:.28},
+  cockpitEye:new V(-.21,.55,-.14), // Pilot's eye position inside cabin above glare shield!
  }
 }

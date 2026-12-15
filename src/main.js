@@ -3,6 +3,7 @@ import {createFlight,createAtmosphere} from './physics.js'
 import {TIMES,skyUniforms,setHour} from './daycycle.js'
 import {canopy,pine,poplar,trunk,createLeafMaterial,createBarkMaterial,swayShadow,windUniform,createMeadow,windmill,createSmoke,createSkyLife} from './scenery.js'
 import {buildAircraft} from './aircraft.js'
+import {createPost} from './post.js'
 const $=id=>document.getElementById(id),V=T.Vector3,{sin,cos,PI,abs,max,min,sqrt,exp,floor}=Math,clamp=(x,a=0,b=1)=>max(a,min(b,x)),tau=2*PI
 let seed=48576
 function rand(){seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296}
@@ -10,6 +11,7 @@ const mobile=matchMedia('(pointer:coarse)').matches||navigator.maxTouchPoints>0
 const r=new T.WebGLRenderer({antialias:true,powerPreference:'high-performance'}),scene=new T.Scene(),cam=new T.PerspectiveCamera(60,1,.25,120000)
 r.toneMapping=T.ACESFilmicToneMapping;r.toneMappingExposure=1.12
 document.body.prepend(r.domElement)
+const post=createPost(r,{mobile})
 let virtualFull=false,rotated=false
 let quality=0,scale=1,baseFov=56
 function resize(){
@@ -19,6 +21,7 @@ function resize(){
  cam.aspect=a;cam.fov=baseFov=a<1?72:56;cam.updateProjectionMatrix()
  r.setPixelRatio(min(devicePixelRatio*1.6,sqrt(([mobile?1350000:3200000,650000,4600000][quality])*scale/(innerWidth*innerHeight))))
  r.setSize(rotated?innerHeight:innerWidth,rotated?innerWidth:innerHeight,false)
+ post.resize()
 }
 onresize=resize;resize()
 $('quality').onclick=()=>{quality=(quality+1)%3;scale=1;$('quality').textContent=['Auto','Eco','High'][quality];resize()}
@@ -44,39 +47,101 @@ void main(){
  vec3 d=normalize(p-cameraPosition);
  float h=d.y,ah=max(0.,h);
  float alt=clamp(cameraPosition.y/6500.,0.,1.);
- vec3 c=mix(hor,zen,1.-exp(-4.2*ah));
- c=mix(c,zen*.45,smoothstep(.15,.9,ah)*alt);
- c=mix(c,hor*.9,smoothstep(.02,-.25,h));
+ // Rayleigh sky dome + deep high-altitude stratosphere darkening
+ vec3 c=mix(hor,zen,1.-exp(-4.0*pow(ah,.88)));
+ c=mix(c,zen*.42,smoothstep(.14,.92,ah)*alt);
+ c=mix(c,hor*.88,smoothstep(.02,-.26,h));
+ // Mie solar scattering, golden-hour horizon belt & crisp sun disc
  float s=max(0.,dot(sunDir,d));
- float up=smoothstep(-.12,.02,sunDir.y);
- c+=sunCol*(.16*pow(s,5.)+.4*pow(s,42.)+1.1*pow(s,420.))*up;
- c+=vec3(1.,.95,.82)*smoothstep(.99935,.99965,s)*3.2*up;
- c+=dusk*vec3(1.,.42,.16)*.3*pow(s,3.)*(1.-smoothstep(0.,.35,ah));
- // Towering summer clouds standing on the horizon.
+ float up=smoothstep(-.12,.03,sunDir.y);
+ c+=sunCol*(.18*pow(s,4.)+.44*pow(s,36.)+1.25*pow(s,380.))*up;
+ c+=vec3(1.15,1.06,.90)*smoothstep(.99930,.99968,s)*4.2*up;
+ float duskBelt=exp(-abs(h)*11.)*(.35+.65*pow(s,2.));
+ c+=dusk*vec3(1.05,.44,.15)*.42*duskBelt;
+ // High-altitude wispy cirrus streaks
+ if(h>.03){
+  vec2 cuv=d.xz/(ah+.14)*1.65+vec2(seconds*.0008,-seconds*.0003);
+  float cir=fb(cuv*vec2(1.4,3.8)+fb(cuv*2.3)*.65);
+  float wisp=smoothstep(.56,.82,cir)*smoothstep(.03,.24,h)*exp(-ah*1.8);
+  vec3 cirCol=mix(mix(vec3(.96,.98,1.),sunCol*1.12,.45+dusk*.4),hor*1.2,night*.85);
+  c=mix(c,cirCol,wisp*.38*(1.-alt*.5));
+ }
+ // Towering summer cumulus clouds standing on the distant alpine horizon
  vec2 ring=normalize(d.xz+1e-5);
  vec2 cq=ring*3.1+vec2(seconds*.0012,h*5.5);
  float body=fb(cq*1.7)*.62+fb(cq*5.3+h*9.)*.26+fb(cq*17.)*.12;
- float tower=.07+.24*smoothstep(.42,.72,fb(ring*1.7+9.));
+ float tower=.07+.25*smoothstep(.41,.72,fb(ring*1.7+9.));
  float puff=smoothstep(.0,.045,body-.36-h/tower*.34)*smoothstep(-.01,.035,h);
- float shade=smoothstep(.34,.68,fb(cq*3.4-vec2(.0,.22))+h*.9);
- vec3 cloudCol=mix(hor*.86+zen*.1,mix(vec3(1.),sunCol,.45)*1.04,shade);
- cloudCol=mix(cloudCol,hor*1.25,night*.85);
+ float shade=smoothstep(.32,.70,fb(cq*3.4-vec2(.0,.22))+h*.9);
+ vec3 cloudCol=mix(hor*.84+zen*.12,mix(vec3(1.04),sunCol,.48)*1.06,shade);
+ cloudCol+=sunCol*pow(s,7.)*.28*up*(1.-shade*.5);
+ cloudCol=mix(cloudCol,hor*1.22,night*.86);
  c=mix(c,cloudCol,puff*.94*(1.-smoothstep(.1,.5,alt)));
- float star=step(.9984,noise2(floor(d.xz/max(.12,ah+.25)*170.)+floor(d.y*170.)*7.));
- c+=vec3(.9,.95,1.)*star*max(night,alt*.55)*smoothstep(.05,.35,ah)*(1.-puff);
- float m=distance(d,moonDir)/.04;
- c+=vec3(.20,.22,.28)*exp(-m*1.6)*night;
+ // Twinkling magnitude-varied starfield & subtle Milky Way band
+ float starVis=max(night,alt*.55)*smoothstep(.04,.32,ah)*(1.-puff);
+ if(starVis>.01){
+  vec2 sg=floor(d.xz/max(.12,ah+.24)*185.)+floor(d.y*185.)*7.3;
+  float sh=noise2(sg);
+  float star=smoothstep(.9968,.9996,sh);
+  float tw=.72+.28*sin(seconds*2.8+sh*97.);
+  float milky=exp(-pow(d.x*.65+d.z*.35-d.y*.48+.12,2.)*18.)*fb(d.xz*4.5+d.y*3.);
+  c+=vec3(.88,.94,1.)*star*tw*1.45*starVis;
+  c+=vec3(.24,.32,.52)*milky*.16*night*starVis;
+ }
+ // Orthonormal 3D lunar disc (undistorted in every compass direction)
+ float m=distance(d,moonDir)/.042;
+ c+=vec3(.20,.24,.34)*exp(-m*1.5)*night;
  if(m<1.){
-  vec2 uv=(d.xy-moonDir.xy)*25.;
+  vec3 mr=normalize(cross(vec3(0.,1.,0.),moonDir));
+  vec3 mu=cross(moonDir,mr);
+  vec2 uv=vec2(dot(d-moonDir,mr),dot(d-moonDir,mu))*24.;
   float a=fb(uv*4.+12.)*.6+fb(uv*15.)*.4;
-  vec3 lunar=vec3(1.,.96,.86)*(1.02-.34*smoothstep(.44,.66,a)-.12*m*m);
-  c=mix(c,lunar,(1.-smoothstep(.94,1.,m))*(.25+.75*night));}
+  float limb=sqrt(max(0.,1.-m*m));
+  vec3 lunar=vec3(1.04,.99,.90)*(.78+.32*limb-.32*smoothstep(.43,.66,a));
+  c=mix(c,lunar,(1.-smoothstep(.93,1.,m))*(.25+.85*night));
+ }
  gl_FragColor=vec4(pow(max(c,vec3(0.)),vec3(2.2)),1.);
  #include <tonemapping_fragment>
  #include <colorspace_fragment>
 }`)
 skyMat.side=T.BackSide;skyMat.depthWrite=false
-const sky=new T.Mesh(new T.SphereGeometry(76000,40,24),skyMat);sky.renderOrder=-10;scene.add(sky)
+const sky=new T.Mesh(new T.SphereGeometry(76000,48,28),skyMat);sky.renderOrder=-10;scene.add(sky)
+
+// Real-time dynamic PMREM sky+ground environment cubemap so clearcoat aircraft paint,
+// chrome spinner, cockpit glass and metallic structures reflect the live alpine sky & sunset!
+const pmrem=new T.PMREMGenerator(r)
+pmrem.compileEquirectangularShader()
+const envScene=new T.Scene()
+const envSkyMat=new T.ShaderMaterial({
+ side:T.BackSide,depthWrite:false,
+ uniforms:{...skyUniforms},
+ vertexShader:`varying vec3 vDir;void main(){vDir=normalize(position);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
+ fragmentShader:`
+  uniform float dusk,night;uniform vec3 sunDir,zen,hor,sunCol;varying vec3 vDir;
+  void main(){
+   vec3 d=normalize(vDir);
+   float h=d.y;
+   vec3 skyC=mix(hor,zen,1.-exp(-3.8*max(0.,h)));
+   float s=max(0.,dot(sunDir,d));
+   float up=smoothstep(-.12,.04,sunDir.y);
+   skyC+=sunCol*(.22*pow(s,5.)+.95*pow(s,48.))*up;
+   skyC+=dusk*vec3(1.,.42,.16)*.35*exp(-abs(h)*8.);
+   vec3 grdC=mix(vec3(.16,.24,.15),hor*.55,.45)*(1.-night*.78);
+   vec3 c=mix(grdC,skyC,smoothstep(-.14,.06,h));
+   gl_FragColor=vec4(pow(max(c,vec3(0.)),vec3(2.2)),1.);
+  }`,
+})
+envScene.add(new T.Mesh(new T.SphereGeometry(40,28,16),envSkyMat))
+let envRT=null,lastEnvHour=-99
+if('environmentIntensity' in scene)scene.environmentIntensity=.92
+function refreshEnvMap(h,force=false){
+ if(!force&&abs(h-lastEnvHour)<.12)return
+ lastEnvHour=h
+ const next=pmrem.fromScene(envScene,.025)
+ if(envRT)envRT.dispose()
+ envRT=next
+ scene.environment=envRT.texture
+}
 const L=32768
 function lake(x,z){
  return Math.hypot((x+350)/1250,(z+3350)/1500)
@@ -97,7 +162,8 @@ function height(x,z){
  h=min(h,58+max(0,z+2160)*.02+valley*valley*1500)
  return 32+(h-32)*pad*pad*(3-2*pad)
 }
-const terrain=new T.MeshStandardMaterial({color:0xffffff,roughness:.94,metalness:0})
+const craftPosUniform={value:new V()}
+const terrain=new T.MeshStandardMaterial({color:0xffffff,roughness:.9,metalness:0})
 terrain.onBeforeCompile=sh=>{
  sh.uniforms.seconds=timeUniform;Object.assign(sh.uniforms,skyUniforms);sh.uniforms.tex={value:texture}
  sh.vertexShader='varying vec3 vTerrPos;varying vec3 vTerrNormal;\n'+sh.vertexShader.replace('#include <begin_vertex>',
@@ -106,73 +172,155 @@ terrain.onBeforeCompile=sh=>{
  .replace('#include <map_fragment>',`
   vec3 p=vTerrPos;vec2 q=p.xz;
   float dist=distance(cameraPosition,p);
-  float detail=exp(-dist*.00040);
+  float detail=exp(-dist*.00045);
+  float closeDetail=exp(-dist*.0018);
   vec3 norm=normalize(vTerrNormal);
   float slope=1.-clamp(norm.y,0.,1.);
-  float macro=fb(q*.0014),det=fb(q*.022),micro=noise2(q*.16);
+  float macro=fb(q*.0014),det=fb(q*.022),micro=noise2(q*.16),fine=noise2(q*.75);
   vec2 fieldUv=q*.0039+vec2(fb(q*.0009)*2.3,fb(q*.0009+9.2)*2.3);
   vec2 cell=floor(fieldUv),frac=fract(fieldUv);
   float cellId=noise2(cell*3.7);
-  vec3 parcel=cellId<.34?vec3(.36,.60,.22):cellId<.65?vec3(.51,.68,.25):cellId<.85?vec3(.80,.69,.30):vec3(.33,.55,.26);
-  parcel+=sin((q.x*cos(cellId*6.28)+q.y*sin(cellId*6.28))*.28)*.028*detail;
+  vec3 parcel=cellId<.34?vec3(.34,.59,.21):cellId<.65?vec3(.49,.67,.24):cellId<.85?vec3(.79,.68,.29):vec3(.31,.53,.24);
+  float furrow=sin((q.x*cos(cellId*6.28)+q.y*sin(cellId*6.28))*.34);
+  parcel+=furrow*.032*detail;
   float flower=noise2(q*.32);
-  if(flower>.80&&cellId<.5)parcel=mix(parcel,vec3(.95,.88,.42),.32*detail);
+  if(flower>.80&&cellId<.5)parcel=mix(parcel,vec3(.96,.89,.42),.34*detail);
   float border=min(min(frac.x,1.-frac.x),min(frac.y,1.-frac.y));
-  parcel=mix(parcel,vec3(.14,.30,.14),(1.-smoothstep(.010,.040,border))*.42);
+  parcel=mix(parcel,vec3(.12,.27,.12),(1.-smoothstep(.010,.042,border))*.48);
   float farm=(1.-smoothstep(120.,240.,p.y))*(1.-smoothstep(.04,.15,slope))*smoothstep(6.,16.,p.y);
-  vec3 hill=mix(vec3(.25,.50,.22),vec3(.50,.68,.25),smoothstep(.32,.68,macro));
-  hill=mix(hill,vec3(.66,.74,.30),smoothstep(.56,.66,fb(q*.006+4.))*.7);
-  vec3 land=mix(mix(hill,vec3(.11,.28,.14),smoothstep(95.,360.,p.y)*.62),parcel,farm*.88);
-  float beach=1.-smoothstep(1.2,9.5,p.y);
-  land=mix(land,mix(vec3(.72,.66,.50),vec3(.86,.81,.66),det),beach*(1.-smoothstep(.25,.5,slope)));
-  float rockMask=smoothstep(.16,.36,slope+max(0.,p.y-300.)*.0007);
-  float strata=noise2(vec2(q.x*.008,p.y*.055));
-  land=mix(land,mix(vec3(.33,.34,.37),vec3(.56,.52,.47),strata*.72+micro*.28),clamp(rockMask,0.,1.));
-  float snow=smoothstep(520.,720.,p.y+macro*120.)*(.35+.65*(1.-smoothstep(.38,.62,slope)));
-  land=mix(land,vec3(.96,.98,1.)*(.95+.05*micro),clamp(snow,0.,1.));
-  land*=.9+.2*smoothstep(.35,.65,det)*(1.-snow*.6);
-  land*=.96+.08*micro*detail;
+  vec3 hill=mix(vec3(.23,.48,.20),vec3(.48,.66,.24),smoothstep(.32,.68,macro));
+  hill=mix(hill,vec3(.64,.73,.29),smoothstep(.56,.66,fb(q*.006+4.))*.7);
+  vec3 land=mix(mix(hill,vec3(.10,.26,.13),smoothstep(95.,360.,p.y)*.64),parcel,farm*.88);
+  float beach=(1.-smoothstep(1.0,10.5,p.y))*(1.-smoothstep(.25,.5,slope));
+  float wetShore=1.-smoothstep(.2,3.4,p.y);
+  land=mix(land,mix(vec3(.52,.47,.36),vec3(.85,.80,.65),det*(1.-wetShore*.45)),beach);
+  float rockMask=clamp(smoothstep(.15,.34,slope+max(0.,p.y-290.)*.00075),0.,1.);
+  float strata=fb(vec2(q.x*.009+q.y*.004,p.y*.048));
+  float crevice=smoothstep(.28,.55,strata);
+  vec3 rockCol=mix(vec3(.24,.25,.28),vec3(.58,.54,.49),crevice*.75+micro*.25);
+  land=mix(land,rockCol,rockMask);
+  float snowMask=clamp(smoothstep(505.,710.,p.y+macro*125.)*(.32+.68*(1.-smoothstep(.36,.64,slope))),0.,1.);
+  land=mix(land,vec3(.95,.98,1.)*(.94+.06*micro),snowMask);
+  land*=.88+.24*smoothstep(.33,.67,det)*(1.-snowMask*.55);
+  land*=.95+.10*(micro*.6+fine*.4)*detail;
   vec2 wq=mod(q+16384.,32768.)-16384.;
   float roadX=520.+260.*sin(wq.y*6.28318/8192.)+90.*sin(wq.y*6.28318/2048.);
   float roadD=abs(wq.x-roadX);
-  float road=(1.-smoothstep(7.,11.,roadD))*smoothstep(240.,120.,p.y)*exp(-dist*.00016);
-  land=mix(land,vec3(.16,.17,.19),road*.92);
-  land=mix(land,vec3(.95,.93,.85),road*(1.-smoothstep(0.,1.1,abs(roadD-6.5)))*.8);
-  land=mix(land,vec3(.98,.85,.45),road*(1.-smoothstep(0.,.55,abs(roadD)))*step(.45,fract(wq.y/36.))*.85);
+  float road=(1.-smoothstep(7.2,11.5,roadD))*smoothstep(240.,120.,p.y)*exp(-dist*.00018);
+  land=mix(land,vec3(.14,.15,.17)*(.92+.14*fine),road*.94);
+  land=mix(land,vec3(.95,.93,.85),road*(1.-smoothstep(0.,1.0,abs(roadD-6.6)))*.82);
+  land=mix(land,vec3(.98,.84,.42),road*(1.-smoothstep(0.,.52,abs(roadD)))*step(.45,fract(wq.y/36.))*.88);
   float cloudShadow=smoothstep(.46,.62,fb((q-vec2(seconds*9.,seconds*2.5))*.00062+13.));
-  land=mix(land,land*vec3(.62,.72,.95)*.78,cloudShadow*.85);
-  land=mix(land,land*vec3(1.18,.72,.62),dusk*.75);
+  land=mix(land,land*vec3(.60,.71,.96)*.76,cloudShadow*.86);
+  land=mix(land,land*vec3(1.18,.73,.62),dusk*.72);
   diffuseColor.rgb*=land;
+
+  // Biome-driven PBR roughness (wet sand glistens, snow shimmers, cliffs stay matte)
+  float terrRough=mix(.88,.94,rockMask);
+  terrRough=mix(terrRough,.52,snowMask);
+  terrRough=mix(terrRough,.64,road);
+  terrRough=mix(terrRough,.26,beach*wetShore);
+
+  // Procedural 3D micro-normal relief for rock strata, field furrows & grass blades
+  float eps=1.1;
+  float h0=strata*rockMask*1.6+det*.45+micro*.18*closeDetail+furrow*farm*.08;
+  float hx=fb(vec2((q.x+eps)*.009+q.y*.004,p.y*.048))*rockMask*1.6+fb((q+vec2(eps,0.))*.022)*.45+noise2((q+vec2(eps,0.))*.16)*.18*closeDetail;
+  float hz=fb(vec2(q.x*.009+(q.y+eps)*.004,p.y*.048))*rockMask*1.6+fb((q+vec2(0.,eps))*.022)*.45+noise2((q+vec2(0.,eps))*.16)*.18*closeDetail;
+  float bumpAmp=(.32+.55*rockMask)*(1.-road*.85)*(1.-beach*wetShore*.7)*detail;
+  vec3 terrPerturb=vec3(h0-hx,0.,h0-hz)*bumpAmp;
+ `)
+ .replace('#include <roughnessmap_fragment>',`
+  #include <roughnessmap_fragment>
+  roughnessFactor=terrRough;
+ `)
+ .replace('#include <normal_fragment_maps>',`
+  #include <normal_fragment_maps>
+  normal=normalize(normal+mat3(viewMatrix)*terrPerturb);
+ `)
+ .replace('#include <tonemapping_fragment>',`
+  // Height-layered alpine valley mist & solar Mie aerial perspective
+  if(cameraPosition.y>=0.){
+   vec3 viewDir=normalize(p-cameraPosition);
+   float sunAlign=max(0.,dot(viewDir,sunDir));
+   float valleyPool=exp(-max(p.y,0.)/185.)*(1.-exp(-dist*.00014))*(.32+.52*dusk+.28*(1.-night));
+   float airScatter=1.-exp(-dist*.000038*exp(-max(cameraPosition.y,0.)/7500.));
+   float mistAmt=clamp(valleyPool*.55+airScatter*.72,0.,.88);
+   vec3 mistLin=pow(max(mix(hor,zen*.65+hor*.45,.22),vec3(0.)),vec3(2.2));
+   vec3 sunLin=pow(max(sunCol,vec3(0.)),vec3(2.2));
+   mistLin+=sunLin*pow(sunAlign,6.)*(.35+.55*dusk)*smoothstep(-.08,.08,sunDir.y);
+   gl_FragColor.rgb=mix(gl_FragColor.rgb,mistLin,mistAmt);
+  }
+  #include <tonemapping_fragment>
  `)
 }
 const water=shader(`
+uniform vec3 craftPos;
 void main(){
  vec2 uv=p.xz;
  vec3 v=normalize(cameraPosition-p);
  float dist=distance(cameraPosition,p);
- float detail=exp(-dist*.0009);
- float w1=fb(uv*vec2(.030,.075)+vec2(seconds*.42,seconds*.17));
- float w2=fb(uv*vec2(.11,.19)-vec2(seconds*.55,seconds*.23));
- float w3=mix(.5,fb(uv*vec2(.38,.62)+vec2(seconds*1.15,-seconds*.7)),detail);
- vec3 normal=normalize(vec3((w1-.5)*.22+(w2-.5)*.14+(w3-.5)*.07,1.,(w2-.5)*.24+(w3-.5)*.10));
- vec3 hv=normalize(v+sunDir);
- float spec=pow(max(dot(normal,hv),0.),260.)*2.2+pow(max(dot(normal,hv),0.),40.)*.28;
- float fres=pow(1.-max(dot(normal,v),0.),3.);
+ float detail=exp(-dist*.00095);
+ float fine=exp(-dist*.0032);
+ // Multi-directional alpine lake swell + capillary ripples
+ float w1=fb(uv*vec2(.026,.068)+vec2(seconds*.38,seconds*.15));
+ float w2=fb(uv*vec2(.10,.18)-vec2(seconds*.52,seconds*.21));
+ float w3=mix(.5,fb(uv*vec2(.36,.58)+vec2(seconds*1.12,-seconds*.68)),detail);
+ float w4=mix(.5,noise2(uv*1.35+vec2(-seconds*1.9,seconds*1.4)),fine);
+ float nx=(w1-.5)*.22+(w2-.5)*.15+(w3-.5)*.08+(w4-.5)*.04;
+ float nz=(w2-.5)*.24+(w3-.5)*.11-(w1-.5)*.08+(w4-.5)*.04;
+
+ // Dynamic aircraft rotor/wing downwash concentric ripples when flying low over lake!
+ float aglW=craftPos.y;
+ float dCraft=length(uv-craftPos.xz);
+ float wakeMask= clamp(1.-aglW/26.,0.,1.)*exp(-dCraft*.038)*smoothstep(1.5,5.,dCraft);
+ if(wakeMask>.005){
+  float ringW=sin(dCraft*1.35-seconds*11.)*wakeMask;
+  vec2 rdir=(uv-craftPos.xz)/max(dCraft,.1);
+  nx+=rdir.x*ringW*.18;
+  nz+=rdir.y*ringW*.18;
+ }
+
+ vec3 normal=normalize(vec3(nx,1.,nz));
+ float ndv=max(dot(normal,v),0.);
+ // True Schlick Fresnel reflection of sky gradient
+ float fres=.03+.97*pow(1.-ndv,4.6);
+ vec3 reflDir=reflect(-v,normal);
+ vec3 skyRefl=mix(hor,zen,1.-exp(-3.6*max(0.,reflDir.y)));
+ skyRefl+=dusk*vec3(1.,.45,.18)*.28*exp(-abs(reflDir.y)*7.);
+
+ // Dual-lobe solar & lunar water glitter path
+ vec3 lightD=night>.6?moonDir:sunDir;
+ vec3 hv=normalize(v+lightD);
+ float ndh=max(dot(normal,hv),0.);
+ float spec=pow(ndh,420.)*4.6+pow(ndh,48.)*.34;
+ vec3 specCol=night>.6?vec3(.55,.68,.95)*.55:sunCol*smoothstep(-.06,.05,sunDir.y);
+
+ // Emerald-turquoise shallow shelf -> deep alpine sapphire lake basin
  vec2 wuv=mod(uv+16384.,32768.)-16384.;
  float lakeD=length(vec2((wuv.x+350.)/1250.,(wuv.y+3350.)/1500.));
- float depth=clamp(1.12-lakeD,0.,1.);
- vec3 c=mix(vec3(.22,.66,.66),vec3(.05,.33,.55),depth*.8+.12*w1);
- c=mix(c,hor,.14+.58*fres);
- c*=1.-night*.72;
- float foam=smoothstep(.972,.997,lakeD)*(.30+.22*sin(seconds*1.8+w2*7.));
- c=mix(c,vec3(.96,.98,1.),clamp(foam,0.,1.)*.55);
- c+=sunCol*spec*(1.-night*.8)*smoothstep(-.05,.05,sunDir.y);
- float haze=1.-exp(-dist*.000055*exp(-cameraPosition.y/5200.));
+ float depth=clamp(1.10-lakeD,0.,1.);
+ vec3 shallowCol=vec3(.16,.68,.64);
+ vec3 deepCol=vec3(.03,.24,.46);
+ vec3 bodyCol=mix(shallowCol,deepCol,smoothstep(.04,.62,depth)+.10*w1);
+ bodyCol*=(1.-night*.76);
+
+ vec3 c=mix(bodyCol,skyRefl,clamp(fres*.88,0.,.92));
+ // Lapping dual-band shoreline foam + downwash spray
+ float waveShore=lakeD+.012*sin(seconds*1.7+w2*6.5);
+ float foam=smoothstep(.962,.996,waveShore)*(.38+.28*sin(seconds*2.2+w1*9.));
+ foam+=smoothstep(.986,.999,waveShore)*.55;
+ foam+=wakeMask*.48*(.5+.5*sin(dCraft*1.35-seconds*11.));
+ c=mix(c,vec3(.95,.98,1.)*(1.-night*.65),clamp(foam,0.,.85));
+ c+=specCol*spec;
+
+ float haze=1.-exp(-dist*.000055*exp(-max(cameraPosition.y,0.)/5200.));
  c=mix(c,hor,haze);
- gl_FragColor=vec4(pow(max(c,vec3(0.)),vec3(2.2)),.90);
+ float alpha=clamp(.74+.24*depth+.20*fres+foam*.2,0.,.96);
+ gl_FragColor=vec4(pow(max(c,vec3(0.)),vec3(2.2)),alpha);
  #include <tonemapping_fragment>
  #include <colorspace_fragment>
 }`)
+water.uniforms.craftPos=craftPosUniform
 water.transparent=true;water.depthWrite=false;water.side=T.DoubleSide
 const surface=new T.Mesh(new T.PlaneGeometry(90000,90000),water)
 surface.rotation.x=-PI/2;surface.renderOrder=3;scene.add(surface)
@@ -562,6 +710,7 @@ function updateSky(dt){
  r.toneMappingExposure=daylight.exposure
  sun.castShadow=daylight.sunIntensity>.15
  windowMat.color.setHex(0x3a4650).lerp(new T.Color(0xffd27a),clamp(daylight.night+skyUniforms.dusk.value*.6))
+ refreshEnvMap(hour)
 }
 const setAssist=on=>{flight.assist=on;$('assist').textContent=on?'Assist: On':'Assist: Off';$('rudder').hidden=on;message(on?'Assist on  ·  Stall protection and auto coordination':mobile?'Full simulator  ·  Use the arrow buttons for rudder. Watch your speed':'Full simulator  ·  Q / E rudder, Z / X trim. Watch your speed',4)}
 $('assist').onclick=()=>setAssist(!flight.assist)
@@ -750,6 +899,7 @@ function draw(t){
  t.geometry=near?land:farLand
  }
  surface.position.set(P.x,0,P.z)
+ craftPosUniform.value.copy(P)
  timeUniform.value=clock
  for(let {obj,x,y,z,size} of clouds){
  let dx=x+clock*(6+y*.002)-P.x,dz=z+clock*1.9-P.z
@@ -778,9 +928,19 @@ function draw(t){
  planeShadow.material.opacity=agl<220?0:clamp(.34-(agl-220)/2600,0,.34)
  planeShadow.visible=planeShadow.material.opacity>.02
  if(P.y<0){scene.fog.density=.011;scene.fog.color.setHex(0x0b4a63)}
- else{const h=skyUniforms.hor.value;scene.fog.density=.000055;scene.fog.color.setRGB(h.r,h.g,h.b,T.SRGBColorSpace)}
+ else{const h=skyUniforms.hor.value;scene.fog.density=.000042;scene.fog.color.setRGB(h.r,h.g,h.b,T.SRGBColorSpace)}
  swimFish(clock)
- grow(P.x,P.z);r.render(scene,cam)
+ grow(P.x,P.z)
+ post.render(scene,cam,{
+  sunDir:skyUniforms.sunDir.value,
+  sunCol:skyUniforms.sunCol.value,
+  dusk:skyUniforms.dusk.value,
+  night:daylight.night,
+  speed:playing?spd:0,
+  underwater:P.y<0,
+  time:clock,
+  enabled:quality!==1,
+ })
  if(playing&&!quality&&dt>.034&&clock>2&&scale>.42&&t-lastChange>2600){lastChange=t;scale*=.78;resize()}
  requestAnimationFrame(draw)
 }
