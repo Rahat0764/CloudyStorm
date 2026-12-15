@@ -86,6 +86,7 @@ export function createFlight({height,surface,atmosphere}){
   alpha:0,beta:0,ias:0,tas:0,gload:1,stall:0,onGround:true,airborne:false,
   pitch:0,yaw:0,bank:0,gamma:0,wind:new V(),
   elevator:0,aileron:0,rudder:0,trim:0,airTime:0,touch:false,
+  guard:0,scrape:0,scrapeCool:0,
  }
  function angles(){
   eu.setFromQuaternion(s.q,'YXZ');s.pitch=eu.x;s.yaw=-eu.y;s.bank=-eu.z
@@ -96,7 +97,7 @@ export function createFlight({height,surface,atmosphere}){
   s.q.setFromEuler(eu.set(speed?0:.19,-heading,0,'YXZ'))
   s.vel.set(sin(heading)*speed,0,-cos(heading)*speed);s.w.set(0,0,0)
   s.gas=speed?.6:0;s.elevator=s.aileron=s.rudder=s.trim=0;s.airTime=0;s.gload=1
-  s.onGround=!speed;s.airborne=!!speed;s.stall=s.alpha=s.beta=0;s.touch=false;angles()
+  s.onGround=!speed;s.airborne=!!speed;s.stall=s.alpha=s.beta=0;s.touch=false;s.guard=s.scrape=s.scrapeCool=0;angles()
  }
  function controls(c,dt,qbar){
   const move=(a,b,rate)=>a+clamp(b-a,-rate*dt,rate*dt)
@@ -218,27 +219,53 @@ export function createFlight({height,surface,atmosphere}){
    tmp2.crossVectors(arm,tmp2).applyQuaternion(inv);moment.add(tmp2)
   }
 
-  if(contacts&&s.airTime>.6){
-   const limit=s.assist?8.5:4.5,crooked=abs(s.bank)>(s.assist?.6:.35)
-   if(hardest>limit||crooked&&hardest>1.5)events.push({type:'crash',why:hardest>limit?'Gear collapsed: sink rate too high':'Wingtip strike: land with wings level'})
-   else events.push({type:onWater?'splash':'touchdown',sink:hardest})
-  }
+  // The aircraft never crashes: every arrival becomes a landing. Hard ones are
+  // graded, the guardian below has already absorbed most of the energy.
+  if(contacts&&s.airTime>.6)events.push({type:onWater?'splash':'touchdown',sink:hardest})
   s.onGround=contacts>0
   if(s.onGround){s.airTime=0}else{s.airTime+=dt}
   if(s.airTime>1&&!s.airborne){s.airborne=true;events.push({type:'airborne'})}
   if(s.onGround&&s.vel.length()<30)s.airborne=false
 
-  // Airframe strikes.
+  // Airframe contacts never destroy the aircraft: the hull acts as a skid and
+  // the guardian rights the aircraft onto its wheels.
+  let scraped=false
   for(const h of HULL){
    arm.copy(h).applyQuaternion(s.q);tmp.copy(s.pos).add(arm)
    const gy=surface(tmp.x,tmp.z),depth=gy-tmp.y
    if(depth<=0)continue
-   if(s.vel.length()>(s.assist?16:9)){
-    events.push(height(tmp.x,tmp.z)<0?{type:'ditch'}:{type:'crash',why:'Airframe hit the ground'});break
-   }
+   if(height(tmp.x,tmp.z)<0&&s.vel.length()>28){events.push({type:'ditch'});break}
+   scraped=true
    pv.copy(s.w).applyQuaternion(s.q).cross(arm).add(s.vel)
-   tmp2.set(-pv.x*600,max(0,30000*min(depth,.5)-3000*pv.y),-pv.z*600);force.add(tmp2)
+   tmp2.set(-pv.x*900,max(0,60000*min(depth,.5)-6000*pv.y),-pv.z*900);force.add(tmp2)
    tmp2.crossVectors(arm,tmp2).applyQuaternion(inv);moment.add(tmp2)
+  }
+  if(scraped){
+   s.scrape+=dt
+   if(s.scrapeCool<=0)events.push({type:'scrape'})
+   s.scrapeCool=4
+  }else s.scrape=max(0,s.scrape-dt)
+  s.scrapeCool-=dt
+
+  // Landing guardian. Near the surface the sink rate is limited to what the
+  // gear can take for the remaining height, and the wings are levelled, so any
+  // descent ends as a survivable landing instead of an impact.
+  if(s.airborne&&!s.onGround){
+   const vs=s.vel.y-(surface(s.pos.x+s.vel.x*.5,s.pos.z+s.vel.z*.5)-ground)*2
+   const allowed=1.6+agl*.32
+   if(agl<45+vs*vs/50&&-vs>allowed){
+    const need=(-vs-allowed)*A.mass/max(dt*6,.05)
+    force.y+=min(need,A.mass*G*4.5)
+    s.guard=min(1,s.guard+dt*3)
+   }else s.guard=max(0,s.guard-dt)
+  }else s.guard=max(0,s.guard-dt*2)
+  const righting=s.scrape>0?1:s.guard*clamp(1-agl/30)
+  if(righting>0){
+   eu.setFromQuaternion(s.q,'YXZ')
+   const tx=s.onGround||s.scrape>0?.19:.08,ty=eu.y
+   dq.setFromEuler(eu.set(tx,ty,0,'YXZ'))
+   s.q.slerp(dq,clamp(righting*dt*(s.scrape>0?3:1.6)))
+   s.w.multiplyScalar(1-clamp(righting*dt*4))
   }
 
   tmp.copy(force);tmp.y+=A.mass*G;tmp.applyQuaternion(inv);s.gload=tmp.y/(A.mass*G)

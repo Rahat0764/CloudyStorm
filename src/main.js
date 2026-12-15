@@ -757,10 +757,10 @@ function step(dt){
  spd=flight.vel.length();yaw=flight.yaw;pitch=flight.pitch;bank=flight.bank;gamma=flight.gamma;rolling=flight.onGround
  for(const e of events){
   const water=height(P.x,P.z)<0
-  if(e.type==='ditch'||e.type==='crash'&&water){dive();return}
-  if(e.type==='crash'){reset();message(e.why,5);return}
+  if(e.type==='ditch'){dive();return}
+  if(e.type==='scrape')message('Belly skid  ·  Guardian rights the aircraft, throttle up to taxi',4)
   if(e.type==='airborne'){tookOff=true;message('Airborne',2)}
-  if(e.type==='touchdown'){chime();message(e.sink<1.6?'Butter landing!':e.sink<3.5?'Good landing  ·  B to brake':'Firm landing  ·  flare a little earlier',4)}
+  if(e.type==='touchdown'){chime();message(e.sink<1.6?'Butter landing!':e.sink<3.5?'Good landing  ·  B to brake':e.sink<7?'Firm landing  ·  flare a little earlier':'Guardian landing  ·  sink rate absorbed, try a gentler approach',4)}
   if(e.type==='splash'){chime();message('Water landing  ·  Throttle up and pull back to take off',5)}
  }
  if(prevY<2700&&P.y>=2700&&clock-highNotice>25){highNotice=clock;message('Above the clouds  ·  the ground is hidden below',4)}

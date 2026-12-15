@@ -1,7 +1,8 @@
 {
  "private": true,
  "scripts": {
-  "build": "node build.mjs"
+  "build": "node build.mjs",
+  "test": "node test/physics.test.mjs"
  },
  "dependencies": {
   "three": "0.170.0"
@@ -9,5 +10,6 @@
  "devDependencies": {
   "esbuild": "0.25.0",
   "esbuild-wasm": "0.25.0"
- }
+ },
+ "type": "module"
 }
