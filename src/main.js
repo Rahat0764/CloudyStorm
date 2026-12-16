@@ -43,13 +43,37 @@ r.toneMapping=T.ACESFilmicToneMapping;r.toneMappingExposure=1.12
 document.body.prepend(r.domElement)
 const post=createPost(r,{mobile})
 
-let virtualFull=false,rotated=false,hud=null
+let virtualFull=false,rotated=false,hud=null,wantFs=mobile
 // Quality presets: 0 = High (Crisp Retina Default), 1 = Ultra (Max Native DPR), 2 = Eco
-let quality=0,scale=1,baseFov=56
+let quality=0,scale=1,baseFov=56,lastVpW=0,lastVpH=0
+function getFsEl(){return document.fullscreenElement||document.webkitFullscreenElement||null}
+function measureViewport(){
+ const fs=!!getFsEl()
+ const docEl=document.documentElement
+ const vv=window.visualViewport
+ // In fullscreen, take max across inner*/client*/visualViewport so transitional Android status-bar animation frames never shrink the canvas!
+ const rawW=fs
+  ?max(innerWidth||0,docEl?.clientWidth||0,Math.round(vv?.width||0))
+  :Math.round(vv?.width||innerWidth||docEl?.clientWidth||1)
+ const rawH=fs
+  ?max(innerHeight||0,docEl?.clientHeight||0,Math.round(vv?.height||0))
+  :Math.round(vv?.height||innerHeight||docEl?.clientHeight||1)
+ return [max(1,rawW),max(1,rawH),fs]
+}
+function syncFsUi(){
+ const fs=!!getFsEl()||virtualFull
+ document.body.classList.toggle('is-fs',fs)
+ const fm=$('fsMenu')
+ if(fm){fm.textContent=fs?'Fullscreen: On':'Fullscreen';fm.classList.toggle('on',fs)}
+}
 function resize(){
- rotated=mobile&&!!(document.fullscreenElement||virtualFull)&&innerHeight>innerWidth
+ window.scrollTo?.(0,0)
+ const [rawW,rawH,fs]=measureViewport()
+ lastVpW=rawW;lastVpH=rawH
+ syncFsUi()
+ rotated=mobile&&(fs||virtualFull)&&rawH>rawW
  document.body.classList.toggle('turn',rotated)
- const wCss=max(1,rotated?innerHeight:innerWidth),hCss=max(1,rotated?innerWidth:innerHeight)
+ const wCss=max(1,rotated?rawH:rawW),hCss=max(1,rotated?rawW:rawH)
  const a=wCss/hCss
  cam.aspect=a;cam.fov=baseFov=a<1?72:56;cam.updateProjectionMatrix()
  const dpr=devicePixelRatio||1
@@ -57,10 +81,21 @@ function resize(){
  const budget=[mobile?2950000:5400000,mobile?4800000:8600000,950000][quality]
  r.setPixelRatio(max(.75,min(maxDpr,sqrt(budget*scale/max(1,wCss*hCss)))))
  r.setSize(wCss,hCss,false)
+ r.domElement.style.width=wCss+'px'
+ r.domElement.style.height=hCss+'px'
  post.resize()
  hud?.resize()
 }
-onresize=resize;resize()
+function settleResize(){
+ resize()
+ requestAnimationFrame(resize)
+ for(const ms of [120,320,650])setTimeout(resize,ms)
+}
+onresize=settleResize
+window.addEventListener('orientationchange',settleResize)
+screen.orientation?.addEventListener?.('change',settleResize)
+window.visualViewport?.addEventListener?.('resize',resize)
+resize()
 
 const QUAL_NAMES=['High','Ultra','Eco']
 const cycleQuality=()=>{
@@ -1283,10 +1318,10 @@ function toggleHud(){
 // ============================================================================
 let inputMode=mobile?'touch':'kbd'
 let menuIdx=0
-const getMenuButtons=()=>['fly','mode','light','weather','assist','quality','reset'].map($).filter(b=>b&&!b.hidden&&!b.disabled)
+const getMenuButtons=()=>['fly','mode','light','weather','assist','quality','fsMenu','reset'].map($).filter(b=>b&&!b.hidden&&!b.disabled)
 
 function syncMenuFocus(){
- const btns=['fly','mode','light','weather','assist','quality','reset'].map($)
+ const btns=['fly','mode','light','weather','assist','quality','fsMenu','reset'].map($)
  btns.forEach(b=>b?.classList.remove('focus'))
  if(playing||inputMode==='touch')return
  const active=getMenuButtons()
@@ -1417,7 +1452,13 @@ $('hint').textContent=mobile
 renderCtrlBar()
 
 window.addEventListener('pointerdown',e=>{
- if(e.pointerType==='touch'||(mobile&&e.pointerType!==''))setInputMode('touch')
+ const onFsBtn=!!e.target?.closest?.('#fs,#fsMenu')
+ if((!onFsBtn||!pad)&&(e.pointerType==='touch'||(mobile&&e.pointerType!=='')))setInputMode('touch')
+ // If user previously enabled fullscreen (or on mobile in-flight) and Android dropped immersive mode
+ // (e.g. after notification shade / screen recorder / reload), re-enter edge-to-edge fullscreen seamlessly!
+ if(mobile&&playing&&wantFs&&!getFsEl()&&!onFsBtn&&e.target?.id!=='pause'){
+  enterFullscreenQuiet()
+ }
 },{passive:true})
 window.addEventListener('gamepadconnected',()=>{setInputMode('pad');message('PlayStation Controller Connected',2.4)})
 
@@ -1434,23 +1475,45 @@ function run(on){
  sfx.setRunning(on)
  if(on)hud.resize()
 }
-$('fly').onclick=()=>run(true)
-$('reset').onclick=()=>{reset();run(true)}
+$('fly').onclick=()=>{if(mobile&&wantFs&&!getFsEl())enterFullscreenQuiet();run(true)}
+$('reset').onclick=()=>{if(mobile&&wantFs&&!getFsEl())enterFullscreenQuiet();reset();run(true)}
 $('pause').onclick=()=>run(false)
 
+async function requestImmersiveFs(){
+ const el=document.documentElement
+ if(el.requestFullscreen){
+  try{await el.requestFullscreen({navigationUI:'hide'})}
+  catch{await el.requestFullscreen()}
+ }else if(el.webkitRequestFullscreen){
+  el.webkitRequestFullscreen()
+ }
+ if(mobile)try{await screen.orientation.lock('landscape')}catch{}
+}
+async function enterFullscreenQuiet(){
+ try{await requestImmersiveFs()}catch{}
+ settleResize()
+}
 async function fullscreen(){
  try{
-  if(document.fullscreenElement){await document.exitFullscreen();return}
-  await document.documentElement.requestFullscreen({navigationUI:'hide'})
-  if(mobile)try{await screen.orientation.lock('landscape')}catch{}
- }catch{if(mobile)virtualFull=!virtualFull;else $('fs').title='Fullscreen unavailable here'}
- resize()
+  if(getFsEl()){
+   wantFs=false;virtualFull=false
+   await (document.exitFullscreen?.()||document.webkitExitFullscreen?.())
+   settleResize()
+   return
+  }
+  wantFs=true
+  await requestImmersiveFs()
+ }catch{
+  if(mobile)virtualFull=!virtualFull
+  else $('fs').title='Fullscreen unavailable here'
+ }
+ settleResize()
 }
-document.onfullscreenchange=()=>{
- if(!document.fullscreenElement){try{screen.orientation.unlock()}catch{}}
- resize()
+document.onfullscreenchange=document.onwebkitfullscreenchange=()=>{
+ if(!getFsEl()){try{screen.orientation.unlock()}catch{}}
+ settleResize()
 }
-$('fs').onclick=fullscreen
+$('fs').onclick=$('fsMenu').onclick=fullscreen
 
 $('boost').onpointerdown=e=>{e.preventDefault();setInputMode('touch');touchBoost=true;$('boost').classList.add('on')}
 $('boost').onpointerup=$('boost').onpointercancel=$('boost').onpointerleave=()=>{touchBoost=false;$('boost').classList.remove('on')}
@@ -1492,8 +1555,9 @@ onkeydown=e=>{
  }
 }
 onkeyup=e=>{keys[e.code]=false}
+onfocus=()=>settleResize()
 onblur=()=>{if(playing)run(false)}
-document.onvisibilitychange=()=>{if(document.hidden&&playing)run(false)}
+document.onvisibilitychange=()=>{if(document.hidden&&playing)run(false);else if(!document.hidden)settleResize()}
 
 for(const el of [$('pad'),$('power')]){
  function move(e){
@@ -1715,6 +1779,8 @@ let smoothG=1,fpsFrames=0,fpsElapsed=0,liveFps=60,lowFpsStreak=0
 let wxState={rain:0,snow:0,wetness:0,snowCover:0,overcast:0,flash:0}
 
 function draw(t){
+ const [vpW,vpH]=measureViewport()
+ if(vpW!==lastVpW||vpH!==lastVpH)resize()
  const rawDt=last?(t-last)/1000:.016
  const dt=isFinite(rawDt)?min(.1,max(.0001,rawDt)):.016
  last=t

@@ -4,6 +4,7 @@
  "description": "Self-contained WebGL2 3D Alpine Flight Simulator",
  "start_url": "./index.html",
  "display": "fullscreen",
+ "display_override": ["fullscreen", "standalone"],
  "orientation": "landscape",
  "background_color": "#163758",
  "theme_color": "#163758"
