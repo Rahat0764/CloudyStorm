@@ -171,12 +171,13 @@ export function createPost(renderer,{mobile=false}={}){
     return min(c*max(w,0.),vec3(12.));
    }
    void main(){
-    vec2 t=uTexel;
-    vec3 acc=prefilter(sampleCombined(vUv))*.28;
-    acc+=prefilter(sampleCombined(vUv+vec2(-t.x,-t.y)))*.18;
-    acc+=prefilter(sampleCombined(vUv+vec2( t.x,-t.y)))*.18;
-    acc+=prefilter(sampleCombined(vUv+vec2(-t.x, t.y)))*.18;
-    acc+=prefilter(sampleCombined(vUv+vec2( t.x, t.y)))*.18;
+    vec2 t=uTexel*.75;
+    vec3 acc=(
+     prefilter(sampleCombined(vUv+vec2(-t.x,-t.y)))+
+     prefilter(sampleCombined(vUv+vec2( t.x,-t.y)))+
+     prefilter(sampleCombined(vUv+vec2(-t.x, t.y)))+
+     prefilter(sampleCombined(vUv+vec2( t.x, t.y)))
+    )*.25;
     gl_FragColor=vec4(safeHdr(acc),1.);
    }`,
  })
@@ -308,16 +309,10 @@ export function createPost(renderer,{mobile=false}={}){
 
     float zC=linearViewZ(dCenter);
     float invTol=1./(zC*.06+1.5);
-    vec2 hd=uFullTexel*.5;
-    float m00=max(max(d00,texture2D(tDepth,o00+hd).r),texture2D(tDepth,o00-hd).r);
-    float m10=max(max(d10,texture2D(tDepth,o10+hd).r),texture2D(tDepth,o10-hd).r);
-    float m01=max(max(d01,texture2D(tDepth,o01+hd).r),texture2D(tDepth,o01-hd).r);
-    float m11=max(max(d11,texture2D(tDepth,o11+hd).r),texture2D(tDepth,o11-hd).r);
-
-    float w00=(1.-f.x)*(1.-f.y)*exp(-min(40.,abs(zC-linearViewZ(m00))*invTol));
-    float w10=f.x*(1.-f.y)*exp(-min(40.,abs(zC-linearViewZ(m10))*invTol));
-    float w01=(1.-f.x)*f.y*exp(-min(40.,abs(zC-linearViewZ(m01))*invTol));
-    float w11=f.x*f.y*exp(-min(40.,abs(zC-linearViewZ(m11))*invTol));
+    float w00=(1.-f.x)*(1.-f.y)*exp(-min(40.,abs(zC-linearViewZ(d00))*invTol));
+    float w10=f.x*(1.-f.y)*exp(-min(40.,abs(zC-linearViewZ(d10))*invTol));
+    float w01=(1.-f.x)*f.y*exp(-min(40.,abs(zC-linearViewZ(d01))*invTol));
+    float w11=f.x*f.y*exp(-min(40.,abs(zC-linearViewZ(d11))*invTol));
     float wSum=w00+w10+w01+w11;
     if(wSum<1e-4)return vec4(0.);
     return (
@@ -418,7 +413,8 @@ export function createPost(renderer,{mobile=false}={}){
   rtScene.setSize(w,h)
   if(hasDepthTex&&!probeRT(rtScene))downgradeNoDepth()
   fboHealthy=probeRT(rtScene)
-  const cw=max(4,round(w*.68)),ch=max(4,round(h*.68))
+  const cloudScale=mobile?.54:.62
+  const cw=max(4,round(w*cloudScale)),ch=max(4,round(h*cloudScale))
   rtCloud.setSize(cw,ch)
   const w1=max(4,(w/3)|0),h1=max(4,(h/3)|0)
   const w2=max(4,(w/6)|0),h2=max(4,(h/6)|0)
@@ -545,5 +541,33 @@ export function createPost(renderer,{mobile=false}={}){
   renderer.render(postScene,orthoCam)
  }
 
- return {resize,render,cloudUniforms,get hasDepthTex(){return hasDepthTex}}
+ function precompile(scene,camera){
+  if(gl?.isContextLost?.())return
+  const prevRT=renderer.getRenderTarget()
+  try{
+   if(fboHealthy){
+    camera.layers.set(0)
+    renderer.setRenderTarget(rtScene)
+    renderer.compile(scene,camera)
+    if(hasDepthTex){
+     camera.layers.set(1)
+     renderer.setRenderTarget(rtCloud)
+     renderer.compile(scene,camera)
+    }
+    for(const [m,rt] of [[threshMat,rtBloomA],[blurMat,rtBloomB],[compMat,null]]){
+     quad.material=m
+     renderer.setRenderTarget(rt)
+     renderer.compile(postScene,orthoCam)
+    }
+   }else{
+    camera.layers.enable(0);camera.layers.enable(1)
+    renderer.setRenderTarget(null)
+    renderer.compile(scene,camera)
+   }
+  }catch{}
+  camera.layers.set(0)
+  renderer.setRenderTarget(prevRT)
+ }
+
+ return {resize,render,precompile,cloudUniforms,get hasDepthTex(){return hasDepthTex}}
 }

@@ -8,7 +8,7 @@ import {createWorld} from './world.js'
 import {createAudio} from './audio.js'
 import {createHud} from './hud.js'
 import {createWeatherFX,lightningUniform,lightningPosUniform,overcastUniform} from './weatherfx.js'
-import {loadCached,saveCached,nextFrame,registerOfflineCache,saveStandaloneCopy} from './cache.js'
+import {loadCached,saveCached,nextFrame,initServiceWorkerSync,registerOfflineCache,saveStandaloneCopy} from './cache.js'
 import {createWorkerPool} from './worker.js'
 
 const $=id=>document.getElementById(id),V=T.Vector3,{sin,cos,PI,abs,max,min,sqrt,exp,floor,hypot,atan2}=Math
@@ -653,9 +653,9 @@ void main(){
  warm=mix(warm,vec3(.56,.62,.72)*(1.-night*.72),overcast*.58);
  vec3 boltGlow=vec3(.75,.90,1.45)*flashBoost;
  for(int i=0;i<64;i++){
-  if(float(i)>=effSteps||acc.a>.955)break;
+  if(float(i)>=effSteps||acc.a>.935)break;
   vec2 uv=(p.xy+p.z*vec2(.4,.83))*.045+seconds*vec2(.00019,-.00013);
-  float distortion=warp(uv)*.036+warp(uv*3.71)*.014;
+  float distortion=warp(uv)*.036+(fade>.48?warp(uv*3.71)*.014:0.);
   vec2 sampleV=texture(vapor,clamp(p+vec3(distortion,distortion*.8,-distortion)*smoothstep(0.,.1,min(p.x,1.-p.x)),0.,1.)).rg;
   float alpha=1.-exp(-sampleV.x*stride*(74.+overcast*26.));
   // Bright sunlit/moonlit upper cloud tops when looking down from above the clouds!
@@ -683,25 +683,25 @@ function cloud(x,y,z,size,k){
  obj.layers.set(1)
  scene.add(obj);clouds.push({obj,x,y,z,size,k:k%4})
 }
-// Reachable alpine cumulus cloud deck at 1,340m – 2,180m so climbing to 2,400m+ puts you high above a vast sea of clouds!
-for(let i=0;i<205;i++){
+// Reachable alpine cumulus cloud deck at 1,040m – 1,680m so climbing past 1,550m+ puts you high above a vast sea of clouds!
+for(let i=0;i<175;i++){
  let x=(rand()-.5)*L,z=(rand()-.5)*L
- cloud(x,1360+rand()*780,z,1150+rand()*1550,i)
+ cloud(x,1040+rand()*640,z,1150+rand()*1500,i)
 }
-cloud(-1600,1780,-2600,2200,2);cloud(1500,1640,-2200,1900,1)
-cloud(-900,1460,-1100,1200,0);cloud(950,1520,-900,1050,3)
-cloud(-420,1580,-1700,850,0);cloud(900,1880,-3600,1500,3)
-cloud(-1200,1720,-4300,1850,1);cloud(700,1960,-5400,2150,2)
+cloud(-1600,1360,-2600,2200,2);cloud(1500,1280,-2200,1900,1)
+cloud(-900,1120,-1100,1200,0);cloud(950,1180,-900,1050,3)
+cloud(-420,1220,-1700,850,0);cloud(900,1440,-3600,1500,3)
+cloud(-1200,1320,-4300,1850,1);cloud(700,1520,-5400,2150,2)
 
-// Multi-Step 3D Parallax Billow Cloud Sea at y = 1,540m: stays airy from the valley so the Sun, Moon,
+// Multi-Step 3D Parallax Billow Cloud Sea at y = 1,200m: stays airy from the valley so the Sun, Moon,
 // stars & 3D volumetric cumulus shine unobstructed overhead, then blooms into a lush 3D rolling sea
 // of sunlit/moonlit billows stretching to the horizon when you climb above the clouds!
 const deckMat=shader(`
 uniform float fade;
 void main(){
  vec3 viewRay=normalize(p-cameraPosition+vec3(0.,1e-4,0.));
- bool fromAbove=cameraPosition.y>=1540.;
- float aboveVis=smoothstep(1180.,1780.,cameraPosition.y);
+ bool fromAbove=cameraPosition.y>=1200.;
+ float aboveVis=smoothstep(940.,1420.,cameraPosition.y);
  // Parallax ray-offset across billow thickness gives true 3D volumetric cloud-top relief when looking down!
  vec2 par=viewRay.xz/max(abs(viewRay.y),.18)*.000028*(fromAbove?1.:-.6);
  vec2 baseQ=p.xz*.00017+vec2(seconds*.0015,seconds*.00045);
@@ -750,7 +750,7 @@ void main(){
 }`,{fade:{value:1}})
 deckMat.transparent=true;deckMat.depthWrite=false;deckMat.side=T.DoubleSide
 const deck=new T.Mesh(new T.PlaneGeometry(60000,60000),deckMat)
-deck.rotation.x=-PI/2;deck.position.y=1540;deck.renderOrder=4;scene.add(deck)
+deck.rotation.x=-PI/2;deck.position.y=1200;deck.renderOrder=4;scene.add(deck)
 
 // Organized Villages & Windmill Hilltop Sites (shared with Worker forest generator so trees never clip buildings or blades!)
 const villages=[
@@ -877,19 +877,23 @@ function buildForestSync(slot,a,b){
  }
 }
 
+let lastGrowCx=1e9,lastGrowCz=1e9,lastGrowShadow=-1,pendingForest=0
 function grow(x,z,aglNow=0,immediate=false){
- const cx=floor(x/1000),cz=floor(z/1000)
- let built=0
+ const cx=floor(x/1000),cz=floor(z/1000),shFlag=aglNow<520?1:0
+ if(!immediate&&pendingForest===0&&cx===lastGrowCx&&cz===lastGrowCz&&shFlag===lastGrowShadow)return
+ let built=0,allSynced=true
  for(let a=cx-2;a<=cx+2;a++)for(let b=cz-2;b<=cz+2;b++){
   const slot=forest[((a%5+5)%5)*5+(b%5+5)%5]
   if(slot.reqA!==a||slot.reqB!==b){
+   allSynced=false
    if(workerPool.available&&!immediate){
     if(built<2){
-     built++
+     built++;pendingForest++
      slot.reqA=a;slot.reqB=b
      const jid=++slot.jobId
      workerPool.computeForest(a,b).then(res=>{
-      if(res&&slot.jobId===jid)applyForestChunk(slot,a,b,res)
+      pendingForest=max(0,pendingForest-1)
+      if(res&&slot.jobId===jid){applyForestChunk(slot,a,b,res);lastGrowCx=1e9}
      })
     }
    }else{
@@ -898,9 +902,9 @@ function grow(x,z,aglNow=0,immediate=false){
     buildForestSync(slot,a,b)
    }
   }
-  if(slot.a>1e8)continue
+  if(slot.a>1e8){allSynced=false;continue}
   const dx=(slot.a+.5)*1000-x,dz=(slot.b+.5)*1000-z
-  const inShadowBox=aglNow<520&&abs(dx)<860&&abs(dz)<860
+  const inShadowBox=shFlag===1&&abs(dx)<860&&abs(dz)<860
   const isNear=dx*dx+dz*dz<1800*1800
   slot.pineMesh.castShadow=slot.leafMesh.castShadow=slot.poplarMesh.castShadow=inShadowBox
   slot.trunkMesh.castShadow=inShadowBox&&abs(dx)<640&&abs(dz)<640
@@ -909,6 +913,7 @@ function grow(x,z,aglNow=0,immediate=false){
   slot.poplarMesh.geometry=isNear?poplarGeo:poplarFarGeo
   slot.trunkMesh.visible=isNear&&slot.trunkMesh.count>0
  }
+ if(allSynced&&pendingForest===0){lastGrowCx=cx;lastGrowCz=cz;lastGrowShadow=shFlag}
 }
 
 async function growInitial(x,z){
@@ -1117,7 +1122,7 @@ const skyLife=createSkyLife(scene)
 const planeShadow=new T.Mesh(blobGeo,new T.MeshBasicMaterial({color:0x08170f,transparent:true,opacity:.4,depthWrite:false}))
 planeShadow.renderOrder=2;scene.add(planeShadow)
 
-const gates=[[700,760,-4900],[150,920,-6100],[-450,1020,-7300],[-650,950,-8600],[-150,880,-9900],[420,980,-11200],[650,1080,-12600],[250,1150,-14000]].map(a=>new V(...a))
+const gates=[[700,580,-4900],[150,760,-6100],[-450,940,-7300],[-650,1120,-8600],[-150,1280,-9900],[420,1440,-11200],[650,1520,-12600],[250,1360,-14000]].map(a=>new V(...a))
 const ring=new T.Group();scene.add(ring)
 for(const [size,opacity] of [[1.4,.97],[4,.27],[9,.1]])piece(new T.TorusGeometry(84,size,8,96),new T.MeshBasicMaterial({color:0xffdd80,transparent:true,opacity,depthWrite:false,fog:false}),0,0,0,ring)
 
@@ -1129,7 +1134,7 @@ const atmosphere=createAtmosphere(height)
 const flight=createFlight({height,surface:surfaceAt,atmosphere})
 const sfx=createAudio()
 const weatherFX=createWeatherFX(scene,{onThunder:(pwr,delay)=>sfx.thunder(pwr,delay)})
-hud=createHud({pfdCanvas:$('pfd'),radarCanvas:$('radar'),roadAt,riverX,gates,L})
+hud=createHud({radarCanvas:$('radar'),roadAt,riverX,gates,L})
 $('saveLocal').onclick=saveStandaloneCopy
 
 const keys={},joy={x:0,y:0},P=flight.pos
@@ -1137,15 +1142,16 @@ let rudderTouch=0,daylight
 let landing=false,rolling=false,underwater=false,flaps=false,touchBoost=false,touchBrake=false,highNotice=0
 let camPitch=0,camYaw=0,orbitYaw=0,orbitPitch=0,orbitHold=0,activeBoost=false,activeBrake=false
 let free=false,playing=false,started=false,spd=0,bank=0,pitch=0,yaw=0,gamma=0,gas=0,gate=0,clock=0,notice=0,acc=0,last=0,view=0
+initServiceWorkerSync(()=>playing)
 const CAM_NAMES=['Dynamic Chase','3D Cockpit','Scenic Wide','Wing-Strut Cam']
 
 function syncFlapUi(){$('flap').classList.toggle('on',flaps)}
-function message(t,d=3){$('tip').textContent=t;notice=d}
+function message(t,d=2.4){$('tip').textContent=t;notice=d}
 function reset(){
  flight.reset(865,33.4,-2760);spd=0;bank=yaw=gamma=0;pitch=flight.pitch;gas=0;gate=0;view=0;clock=0
  camPitch=camYaw=orbitYaw=orbitPitch=orbitHold=0;rolling=true;underwater=false;flaps=landing;highNotice=0
  aircraft.setCockpit(false);syncFlapUi()
- message('Runway 36  ·  Throttle up, build speed, then pull back smoothly to lift off',8)
+ message('Runway 36  ·  Throttle up & pull back to lift off',3.5)
 }
 reset()
 
@@ -1159,23 +1165,26 @@ const cycleTime=()=>{
 }
 $('light').onclick=$('daynight').onclick=cycleTime
 
-function updateSky(dt){
+const moonLightCol=new T.Color(0xaec8f8),whiteCol=new T.Color(0xffffff)
+const winWarmCol=new T.Color(0xffd27a),lampWarmCol=new T.Color(0xffe094)
+function updateSky(dt,aglNow=0){
  const m=TIMES[timeMode]
  if(m.flow&&playing)hour=(hour+dt/30*(hour<5||hour>20?2:1))%24
  if(m.hour==='clock'){const d=new Date();hour=d.getHours()+d.getMinutes()/60}
  daylight=setHour(hour)
  const ov=overcastUniform.value,fl=lightningUniform.value
- const aboveCloud=clamp((cam.position.y-1650)/650,0,1)
+ const aboveCloud=clamp((cam.position.y-1240)/480,0,1)
  const effOv=ov*(1-aboveCloud*.82)
- sun.color.copy(daylight.moonlit?new T.Color(0xaec8f8):skyUniforms.sunCol.value)
+ sun.color.copy(daylight.moonlit?moonLightCol:skyUniforms.sunCol.value)
  sun.intensity=daylight.sunIntensity*(1-effOv*.62)+fl*2.4
  hemi.intensity=daylight.hemiIntensity*(1-effOv*.25)+fl*1.1
- hemi.color.copy(skyUniforms.zen.value).lerp(new T.Color(0xffffff),.25)
+ hemi.color.copy(skyUniforms.zen.value).lerp(whiteCol,.25)
  r.toneMappingExposure=daylight.exposure*(1-effOv*.06)
- sun.castShadow=sun.intensity>.14
+ // Skip the entire 2048²/3072² shadow map pass when >640m AGL (planeShadow & cloud shadows handle high altitude!)
+ sun.castShadow=sun.intensity>.14&&aglNow<640
  const lampGlow=clamp(daylight.night+skyUniforms.dusk.value*.65+ov*.42)
- windowMat.color.setHex(0x36434e).lerp(new T.Color(0xffd27a),lampGlow)
- if(lampBulbMat)lampBulbMat.color.setHex(0x55606a).lerp(new T.Color(0xffe094),lampGlow)
+ windowMat.color.setHex(0x36434e).lerp(winWarmCol,lampGlow)
+ if(lampBulbMat)lampBulbMat.color.setHex(0x55606a).lerp(lampWarmCol,lampGlow)
  refreshEnvMap(hour)
 }
 
@@ -1238,9 +1247,7 @@ function applyHudMode(){
  $('clean').textContent='HUD: '+HUD_NAMES[hudMode]
  $('stats').hidden=hudMode===2
  $('stats').classList.toggle('min',hudMode===1)
- $('route').hidden=hudMode!==0
  $('radarWrap').hidden=hudMode!==0
- $('pfd').hidden=true
  $('bar').classList.toggle('dim',playing&&hudMode===2)
  syncCtrlBarVisibility()
 }
@@ -1640,24 +1647,24 @@ function step(dt){
 
  const prevZ=P.z,prevY=P.y
  flight.gas=gas
- const events=flight.step(dt,{pitch:liftInput,roll,yaw:rudder,trim:(keys.KeyZ?1:0)-(keys.KeyX?1:0),flaps,brake,boost},daylight.day)
+ const events=flight.step(dt,{pitch:liftInput,roll,yaw:rudder,trim:(keys.KeyZ?1:0)-(keys.KeyX?1:0),flaps,brake,boost})
  spd=flight.vel.length();yaw=flight.yaw;pitch=flight.pitch;bank=flight.bank;gamma=flight.gamma;rolling=flight.onGround
  for(const e of events){
   if(e.type==='ditch'){dive();return}
-  if(e.type==='scrape')message('Terrain skid  ·  Guardian levelled wings, throttle up to climb',4)
-  if(e.type==='airborne'){message('Airborne  ·  Climb above 2,200m to soar over the cloud sea!',3.2)}
+  if(e.type==='scrape')message('Terrain skid  ·  Guardian levelled wings, throttle up to climb',3.5)
+  if(e.type==='airborne'){message('Airborne  ·  Pull up or Boost to soar above the cloud sea!',2.8)}
   if(e.type==='touchdown'){
    sfx.touchdown(e.sink,false);aircraft.spawnTouchdownSmoke(flight.vel)
-   message(e.sink<1.6?'Butter landing!  ·  Hold Brake to stop':e.sink<3.6?'Smooth touchdown  ·  Hold Brake to slow down':'Firm landing  ·  Touchdown absorbed safely',4)
+   message(e.sink<1.6?'Butter landing!  ·  Hold Brake to stop':e.sink<3.6?'Smooth touchdown  ·  Hold Brake to slow down':'Firm landing  ·  Touchdown absorbed safely',3.4)
   }
   if(e.type==='splash'){
    sfx.touchdown(e.sink,true)
-   message('Amphibious water landing!  ·  Water-taxi or open full throttle to lift off',4.5)
+   message('Amphibious water landing!  ·  Water-taxi or open full throttle to lift off',3.6)
   }
  }
- if(prevY<2150&&P.y>=2150&&clock-highNotice>22){
+ if(prevY<1580&&P.y>=1580&&clock-highNotice>22){
   highNotice=clock
-  message('Above the 3D Cloud Sea!  ·  Look down to view the clouds beneath you',4.5)
+  message('Above the 3D Cloud Sea!  ·  Look down to view the clouds beneath you',3.8)
  }
  const g=!free&&gates[gate]
  if(g&&(prevZ-g.z)*(P.z-g.z)<=0&&P.distanceTo(g)<92){
@@ -1666,7 +1673,7 @@ function step(dt){
  }
 }
 
-const forward=new V(),right=new V(),camOffset=new V()
+const forward=new V(),right=new V(),camOffset=new V(),camTarget=new V()
 const camEu=new T.Euler(),camQ=new T.Quaternion()
 const camFrustum=new T.Frustum(),projScreenMat=new T.Matrix4(),cloudSphere=new T.Sphere()
 let smoothG=1,fpsFrames=0,fpsElapsed=0,liveFps=60,lowFpsStreak=0
@@ -1688,7 +1695,8 @@ function draw(t){
   }
  }
 
- updateSky(dt)
+ let groundY=height(P.x,P.z),surfY=surfaceAt(P.x,P.z),agl=max(0,P.y-surfY)
+ updateSky(dt,agl)
  pollController(dt)
 
  // Keyboard I/J/K/L free-look camera + active keycap glow
@@ -1724,7 +1732,6 @@ function draw(t){
   if(ctrlBarWake<=0)syncCtrlBarVisibility()
  }
 
- let groundY=height(P.x,P.z),surfY=surfaceAt(P.x,P.z),agl=max(0,P.y-surfY)
  if(playing){
   acc=min(acc+dt,.15)
   while(acc>=1/100){step(.01);acc-=.01}
@@ -1743,41 +1750,41 @@ function draw(t){
    const warn=!underwater&&flight.airborne&&(flight.stall>.06||flight.alpha>.27)
    if(hudMode===1){
     $('stats').innerHTML=kmh+' <span>KM/H</span>　·　'+altM+' <span>M</span>'
-     +(P.y>2150?' <b class="pill ok">ABOVE CLOUDS</b>':'')
+     +(P.y>1580?' <b class="pill ok">ABOVE CLOUDS</b>':'')
      +(flaps?' <b class="pill ok">FLAP</b>':'')
      +(warn?'　<em>STALL</em>':'')
    }else{
     const vs=underwater?0:flight.vel.y
-    const aglTag=!underwater&&agl<350?`　<b class="pill${agl<35?' ok':''}">${Math.round(agl)}M AGL</b>`:(!underwater&&P.y>2150?'　<b class="pill ok">ABOVE CLOUDS</b>':'')
+    const aglTag=!underwater&&agl<350?`　<b class="pill${agl<35?' ok':''}">${Math.round(agl)}M AGL</b>`:(!underwater&&P.y>1580?'　<b class="pill ok">ABOVE CLOUDS</b>':'')
     const badges=(flaps?'<b class="pill ok">FLAP</b>':'')
      +(activeBrake?'<b class="pill">BRAKE</b>':'')
      +(activeBoost?'<b class="pill ok">BOOST</b>':'')
      +(!flight.assist&&abs(flight.trim)>.03?`<b class="pill">TRIM ${flight.trim>0?'+':''}${Math.round(flight.trim*100)}%</b>`:'')
      +(flight.guard>.18?'<b class="pill ok">GUARD</b>':'')
+    const hdgDeg=((Math.round(yaw*180/PI)%360)+360)%360
+    const hdgStr=String(hdgDeg||360).padStart(3,'0')+'°'
+    const g=!free&&gates[gate]
+    let navLine
+    if(g){
+     const a=atan2(g.x-P.x,P.z-g.z)-yaw,b=atan2(sin(a),cos(a))
+     navLine=hdgStr+' · '+(abs(b)<.06?'◇':b>0?'▶':'◀')+' Ring '+(gate+1)+'/8 · '+(P.distanceTo(g)/1000).toFixed(1)+' km '+(g.y>P.y?'↑':'↓')+Math.round(abs(g.y-P.y))+'m'
+    }else{
+     const wx=P.x-L*Math.round(P.x/L),wz=P.z-L*Math.round(P.z/L),rDist=hypot(wx-865,wz+3350)
+     if(landing||rDist<3200){
+      navLine=rolling
+       ?(flight.onWater?'Water taxi':'Runway 36 · '+Math.round(spd*3.6)+' km/h'+(activeBrake?' · BRK':''))
+       :hdgStr+' · Rwy '+(rDist/1000).toFixed(1)+' km · '+Math.round(agl)+'m AGL'
+     }else{
+      navLine=hdgStr+' · '+atmosphere.weather.name+' · '+TIMES[timeMode].name
+     }
+    }
     $('stats').innerHTML=kmh+' <span>KM/H</span>　'+altM+' <span>M</span>'+aglTag
-     +'<br>'+(vs>=0?'+':'')+vs.toFixed(1)+' <span>M/S</span>　'+flight.gload.toFixed(1)+' <span>G</span>　'+Math.round(gas*100)+'<span>% THR</span>　'+TIMES[timeMode].name.toUpperCase()
-     +(badges?'<br>'+badges:'')
+     +'<br>'+(vs>=0?'+':'')+vs.toFixed(1)+' <span>M/S</span>　'+flight.gload.toFixed(1)+' <span>G</span>　'+Math.round(gas*100)+'<span>% THR</span>'
+     +'<small class="nav">'+navLine+'</small>'
+     +(badges?badges:'')
      +(warn?'<br><em>STALL — ease nose down</em>':'')
    }
    if(warn)sfx.stallBeep()
-  }
-  if(hudMode===0){
-   const hdgDeg=((Math.round(yaw*180/PI)%360)+360)%360
-   const hdgStr=String(hdgDeg||360).padStart(3,'0')+'°'
-   const g=!free&&gates[gate]
-   if(g){
-    const a=atan2(g.x-P.x,P.z-g.z)-yaw,b=atan2(sin(a),cos(a))
-    $('route').textContent=hdgStr+'　·　'+(abs(b)<.06?'◇':b>0?'▶':'◀')+' Ring '+(gate+1)+'/8　'+(P.distanceTo(g)/1000).toFixed(2)+' km　'+(g.y>P.y?'↑':'↓')+Math.round(abs(g.y-P.y))+' m'
-   }else{
-    const wx=P.x-L*Math.round(P.x/L),wz=P.z-L*Math.round(P.z/L),rDist=hypot(wx-865,wz+3350)
-    if(landing||rDist<3200){
-     $('route').textContent=rolling
-      ?(flight.onWater?'Water surface  ·  Amphibious taxi':'Runway 36  ·  '+Math.round(spd*3.6)+' km/h'+(activeBrake?' (Braking)':''))
-      :hdgStr+'　·　Rwy '+(rDist/1000).toFixed(1)+' km　·　'+Math.round(agl)+' m AGL'
-    }else{
-     $('route').textContent=hdgStr+'　·　'+atmosphere.weather.name+'　·　'+CAM_NAMES[view]
-    }
-   }
   }
   hud.drawRadar({pos:P,yaw,gate,free:free||landing,wind:flight.wind,clock,visible:hudMode===0})
  }
@@ -1826,14 +1833,14 @@ function draw(t){
    .addScaledVector(right,preview?-9.5:turnLead*.8)
   cam.position.y+=(view===2?4.5:3.4)-d*sin(lookPitch)-gCushion
   const lead=max(0,cos(orbitYaw))
-  const target=P.clone().addScaledVector(forward,preview?8:11*lead).addScaledVector(right,preview?-5.5:turnLead*1.4)
-  target.y+=(1.05+1.0*lead)+9*sin(camPitch*.7)*lead-gCushion*.32
+  camTarget.copy(P).addScaledVector(forward,preview?8:11*lead).addScaledVector(right,preview?-5.5:turnLead*1.4)
+  camTarget.y+=(1.05+1.0*lead)+9*sin(camPitch*.7)*lead-gCushion*.32
   if(preview&&!landing&&cam.aspect<1){
    cam.position.copy(P).addScaledVector(forward,-36).addScaledVector(right,-11);cam.position.y+=9.5
-   target.copy(P);target.y-=1.5
+   camTarget.copy(P);camTarget.y-=1.5
   }
   cam.position.y=max(cam.position.y,underwater?groundY+1.2:surfY+1.05)
-  cam.lookAt(target)
+  cam.lookAt(camTarget)
   cam.rotateZ(-bank*.20*cos(orbitYaw))
  }
  cam.updateMatrixWorld()
@@ -1864,7 +1871,7 @@ function draw(t){
 
  const limit=quality===2?9000:16000
  const flashNow=wxState.flash
- const baseCloudSteps=quality===2?18:quality===1?(mobile?40:50):(mobile?30:38)
+ const baseCloudSteps=quality===2?16:quality===1?(mobile?34:44):(mobile?26:34)
  let visibleClouds=0
  for(const c of clouds){
   let dx=c.x+clock*(5.5+c.y*.002)-P.x,dz=c.z+clock*1.8-P.z
@@ -1884,15 +1891,15 @@ function draw(t){
  }
 
  deck.position.x=Math.round(P.x/512)*512;deck.position.z=Math.round(P.z/512)*512
- // Keep cloud sea richly visible from above (y > 1700m) AND from below, softening gently only right at plane crossing!
- deckMat.uniforms.fade.value=clamp(abs(cam.position.y-1540)/260,.18,1)
+ // Keep cloud sea richly visible from above (y > 1,350m) AND from below, softening gently only right at plane crossing!
+ deckMat.uniforms.fade.value=clamp(abs(cam.position.y-1200)/210,.18,1)
 
  settlements.position.set(Math.round(P.x/L)*L,0,Math.round(P.z/L)*L)
  for(let i=0;i<rotors.length;i++)rotors[i].rotation.z+=dt*(.14+atmosphere.weather.wind*.06)
  const breeze=atmosphere.weather.wind
  windUniform.value.set(breeze*.12,breeze)
  world.update({dt,clock:playing?clock:t*.001,playerPos:P,windVec:flight.wind,windSpeed:breeze,night:daylight.night,dusk:skyUniforms.dusk.value,wetness:wxState.wetness})
- smoke();skyLife(playing?clock:t*.001,P.x,P.z,L);meadow(P.x,P.z,P.y-max(groundY,0),quality!==2)
+ smoke();skyLife(playing?clock:t*.001,P.x,P.z,L,P.y);meadow(P.x,P.z,P.y-max(groundY,0),quality!==2)
 
  const shadowAgl=P.y-groundY
  planeShadow.position.set(P.x+shadowAgl*.55,groundY+1.6,P.z+shadowAgl*.22)
@@ -1905,7 +1912,7 @@ function draw(t){
  if(P.y<0){scene.fog.density=.0085;scene.fog.color.setHex(0x0d5c78)}
  else{
   const hCol=skyUniforms.hor.value
-  const highClear=1-clamp((cam.position.y-1700)/1800,0,.72)
+  const highClear=1-clamp((cam.position.y-1350)/1500,0,.72)
   scene.fog.density=(.000038+wxState.overcast*.000034*highClear+wxState.snow*.000022*highClear)
   scene.fog.color.setRGB(hCol.r*(1-wxState.overcast*.32*highClear),hCol.g*(1-wxState.overcast*.30*highClear),hCol.b*(1-wxState.overcast*.25*highClear),T.SRGBColorSpace)
  }
@@ -2031,14 +2038,12 @@ async function boot(){
  for(const c of clouds)c.obj.material.uniforms.vapor.value=weather[c.k]
  placeholder3D.dispose()
 
- // 3. Pre-populate organized forest & pre-compile all WebGL2 shaders
+ // 3. Pre-populate organized forest & pre-compile all WebGL2 FBO + post-processing shaders (zero frame-1 stutter!)
  setLoad(90,'Pre-compiling WebGL2 GPU shaders…')
  await growInitial(P.x,P.z)
- updateSky(.016)
+ updateSky(.016,0)
  underwaterWorld.update(0,P.x,P.y,P.z)
- cam.layers.enable(0);cam.layers.enable(1)
- r.compile(scene,cam)
- cam.layers.set(0)
+ post.precompile(scene,cam)
 
  const hwTag=`${workerPool.threads||1}-Thread CPU + High-Res WebGL2`
  setLoad(100,`✓ Cached locally · Offline ready · ${hwTag}`)

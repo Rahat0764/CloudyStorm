@@ -1,5 +1,6 @@
-// Headless verification of flight dynamics, takeoff & above-cloud climb ceiling,
-// coordinated turns, amphibious water takeoff/landing,shake-free storm flight, and guardian safety.
+// Headless verification of flight dynamics, brisk takeoff & above-cloud climb ceiling
+// (both Assist On & Assist Off + high stratosphere), coordinated turns, amphibious water
+// takeoff/landing, 100% shake-free storm flight over rough terrain, and guardian safety.
 // node test/physics.test.mjs
 import * as T from 'three'
 import {createFlight,createAtmosphere} from '../src/physics.js'
@@ -49,18 +50,40 @@ await run('lake hydroplane landing',lake,{y:70,speed:42,pitch:-.05,expectType:'s
 await run('river channel water landing',river,{y:68,speed:42,pitch:-.05,expectType:'splash',input:{gas:.15,pitch:.15,flaps:true}})
 await run('deliberate lake dive',lake,{y:240,speed:70,pitch:-.55,expectType:'ditch',input:{pitch:-.6}})
 
-// 12. Runway takeoff from rest & sustained climb high above the 3D cloud deck (>2,200m without boost)
+// 12. Brisk runway takeoff & climb above the 1,200m–1,680m cloud sea in <= 75s without boost!
 {
  const rwy=()=>32,surf=(x,z)=>Math.max(rwy(x,z),0)
  const f=createFlight({height:rwy,surface:surf,atmosphere:createAtmosphere(rwy)})
  f.reset(865,33.4,-2760,0,0);f.gas=1
- for(let i=0;i<60*125;i++){
-  f.step(1/60,{pitch:f.ias>24?.88:0,roll:0,yaw:0,flaps:false,brake:false,boost:false})
+ for(let i=0;i<60*75;i++){
+  f.step(1/60,{pitch:f.ias>23?1:0,roll:0,yaw:0,flaps:false,brake:false,boost:false})
  }
- assert('takeoff & climb above clouds',f.pos.y>2200&&f.stall<.05&&isFinite(f.pos.y),`alt ${f.pos.y.toFixed(0)}m vs ${f.vel.y.toFixed(1)}m/s stall ${f.stall.toFixed(2)}`)
+ assert('brisk climb above cloud sea',f.pos.y>1750&&f.stall<.05&&isFinite(f.pos.y),`alt ${f.pos.y.toFixed(0)}m vs ${f.vel.y.toFixed(1)}m/s stall ${f.stall.toFixed(2)}`)
 }
 
-// 13. Amphibious water takeoff from floating rest on river/lake
+// 13. High-stratosphere turbo boost climb (>6,500m even when throttle slider was left at 40%!)
+{
+ const rwy=()=>32,surf=(x,z)=>Math.max(rwy(x,z),0)
+ const f=createFlight({height:rwy,surface:surf,atmosphere:createAtmosphere(rwy)})
+ f.reset(865,33.4,-2760,0,0);f.gas=.4
+ for(let i=0;i<60*140;i++){
+  f.step(1/60,{pitch:1,roll:0,yaw:0,flaps:false,brake:false,boost:true})
+ }
+ assert('high stratosphere boost ceiling',f.pos.y>6500&&isFinite(f.pos.y),`alt ${f.pos.y.toFixed(0)}m vs ${f.vel.y.toFixed(1)}m/s`)
+}
+
+// 14. Manual Assist-OFF climb above cloud sea (>1,700m without stall-looping)
+{
+ const rwy=()=>32,surf=(x,z)=>Math.max(rwy(x,z),0)
+ const f=createFlight({height:rwy,surface:surf,atmosphere:createAtmosphere(rwy)})
+ f.assist=false;f.reset(865,33.4,-2760,0,0);f.gas=1
+ for(let i=0;i<60*90;i++){
+  f.step(1/60,{pitch:f.ias>24?.85:0,roll:0,yaw:0,flaps:false,brake:false,boost:false})
+ }
+ assert('manual assist-off high climb',f.pos.y>1700&&isFinite(f.pos.y),`alt ${f.pos.y.toFixed(0)}m vs ${f.vel.y.toFixed(1)}m/s`)
+}
+
+// 15. Amphibious water takeoff from floating rest on river/lake
 {
  const surf=(x,z)=>Math.max(lake(x,z),0)
  const f=createFlight({height:lake,surface:surf,atmosphere:createAtmosphere(lake)})
@@ -71,7 +94,7 @@ await run('deliberate lake dive',lake,{y:240,speed:70,pitch:-.55,expectType:'dit
  assert('amphibious water takeoff',!f.onGround&&f.pos.y>140&&isFinite(f.pos.y),`alt ${f.pos.y.toFixed(0)}m ias ${(f.ias*3.6).toFixed(0)}km/h`)
 }
 
-// 14. Realistic coordinated turn + smooth dihedral self-leveling
+// 16. Realistic coordinated turn + smooth dihedral self-leveling
 {
  const surf=(x,z)=>Math.max(flat(x,z),0)
  const f=createFlight({height:flat,surface:surf,atmosphere:createAtmosphere(flat)})
@@ -86,10 +109,10 @@ await run('deliberate lake dive',lake,{y:240,speed:70,pitch:-.55,expectType:'dit
  assert('coordinated turn & dihedral',bankedAngle>.55&&maxBeta<.05&&Math.abs(f.bank)<.08,`bank ${(bankedAngle*180/Math.PI).toFixed(1)}deg -> ${(f.bank*180/Math.PI).toFixed(1)}deg slip ${(maxBeta*180/Math.PI).toFixed(2)}deg`)
 }
 
-// 15. Zero aircraft shaking/turbulence across Rain, Thunder & Snowfall
+// 17. Zero aircraft shaking/turbulence across Rain, Thunder & Snowfall even over rough mountains
 {
- const atm=createAtmosphere(flat),surf=(x,z)=>Math.max(flat(x,z),0)
- const f=createFlight({height:flat,surface:surf,atmosphere:atm})
+ const atm=createAtmosphere(mountain),surf=(x,z)=>Math.max(mountain(x,z),0)
+ const f=createFlight({height:mountain,surface:surf,atmosphere:atm})
  let maxJitter=0
  for(const idx of [2,3,4]){
   atm.set(idx)
@@ -101,8 +124,8 @@ await run('deliberate lake dive',lake,{y:240,speed:70,pitch:-.55,expectType:'dit
    if(i>90)maxJitter=Math.max(maxJitter,Math.abs(f.w.z),Math.abs(f.w.y))
   }
  }
- assert('shake-free rain/thunder/snow',maxJitter<1e-4,`maxRate ${maxJitter.toFixed(6)} rad/s`)
+ assert('shake-free rain/thunder/snow',maxJitter<1e-5,`maxRate ${maxJitter.toFixed(6)} rad/s`)
 }
 
-console.log(fails?fails+' failing':'all 15 scenarios passed')
+console.log(fails?fails+' failing':'all 17 scenarios passed')
 process.exit(fails?1:0)

@@ -291,6 +291,7 @@ export function createWorld({scene,settlements,height,roadAt,riverX,L}){
  const headMesh=new T.InstancedMesh(new T.SphereGeometry(.24,6,5),headMat,CAR_COUNT*2)
  const tailMesh=new T.InstancedMesh(new T.SphereGeometry(.22,6,5),tailMat,CAR_COUNT*2)
  carBody.castShadow=true
+ carBody.frustumCulled=carCabin.frustumCulled=headMesh.frustumCulled=tailMesh.frustumCulled=false
  const carPalette=[0xd93829,0xf2efe9,0x2458a6,0xe5a93b,0x2b313a,0x3c8c64,0xc8cfd8]
  const cars=[]
  const col=new T.Color()
@@ -470,64 +471,69 @@ export function createWorld({scene,settlements,height,roadAt,riverX,L}){
    sockSegs[s].rotation.y=cos(clock*(4.3+wMag*.35)-s*.9)*(.025+.05*inflate)
   }
 
-  // Update Two-Way Valley Highway Traffic (O(1) pre-baked road table)
-  let hi=0,ti=0
-  for(let i=0;i<CAR_COUNT;i++){
-   const c=cars[i]
-   let z=c.z+clock*c.speed*c.dir
-   z-=L*Math.round(z/L)
-   const idx=(((z+L*.5)/roadStep|0)%ROAD_N+ROAD_N)&4095
-   const baseYaw=lutYaw[idx]
-   const roadYaw=baseYaw+(c.dir>0?0:PI)
-   const laneOff=3.3
-   const x=lutX[idx]-cos(roadYaw)*laneOff,zLane=z+sin(roadYaw)*laneOff
-   const posDir=c.dir>0
-   const y=sampleLane(z,posDir)
-   if(y<12||y>220){
-    carDummy.position.set(0,-9999,0);carDummy.scale.setScalar(.001);carDummy.updateMatrix()
-    carBody.setMatrixAt(i,carDummy.matrix);carCabin.setMatrixAt(i,carDummy.matrix)
-    for(let k=0;k<2;k++){headMesh.setMatrixAt(hi++,carDummy.matrix);tailMesh.setMatrixAt(ti++,carDummy.matrix)}
-    continue
-   }
-   const slopePitch=atan2(sampleLane(z+(posDir?3:-3),posDir)-y,3)
-   carDummy.position.set(x,y+.72*(c.truck?1.35:1),zLane)
-   carDummy.rotation.set(-slopePitch,roadYaw,0,'YXZ')
-   carDummy.scale.set(c.truck?1.18:1,c.truck?1.55:1,c.truck?1.85:1)
-   carDummy.updateMatrix()
-   carBody.setMatrixAt(i,carDummy.matrix)
-
-   carDummy.position.y+=c.truck?.65:.58
-   carDummy.scale.set(c.truck?1.12:1,c.truck?.85:1,c.truck?1.95:1)
-   carDummy.updateMatrix()
-   carCabin.setMatrixAt(i,carDummy.matrix)
-
-   if(lightsOn>.08){
-    const len=(c.truck?4.2:2.28),wid=(c.truck?.92:.78)
-    const fx=sin(roadYaw),fz=cos(roadYaw),rx=cos(roadYaw),rz=-sin(roadYaw)
-    for(const s of [-1,1]){
-     carDummy.scale.setScalar(1+lightsOn*.45)
-     carDummy.position.set(x+fx*len+rx*wid*s,y+.68,zLane+fz*len+rz*wid*s)
-     carDummy.updateMatrix();headMesh.setMatrixAt(hi++,carDummy.matrix)
-     carDummy.position.set(x-fx*len+rx*wid*s,y+.70,zLane-fz*len+rz*wid*s)
-     carDummy.updateMatrix();tailMesh.setMatrixAt(ti++,carDummy.matrix)
+  // Update Two-Way Valley Highway Traffic (O(1) pre-baked road table; culled high above the cloud sea!)
+  const showTraffic=playerPos.y<1750
+  carBody.visible=carCabin.visible=showTraffic
+  const showCarLights=showTraffic&&lightsOn>.08
+  headMesh.visible=tailMesh.visible=showCarLights
+  if(showTraffic){
+   let hi=0,ti=0
+   for(let i=0;i<CAR_COUNT;i++){
+    const c=cars[i]
+    let z=c.z+clock*c.speed*c.dir
+    z-=L*Math.round(z/L)
+    const idx=(((z+L*.5)/roadStep|0)%ROAD_N+ROAD_N)&4095
+    const baseYaw=lutYaw[idx]
+    const roadYaw=baseYaw+(c.dir>0?0:PI)
+    const laneOff=3.3
+    const x=lutX[idx]-cos(roadYaw)*laneOff,zLane=z+sin(roadYaw)*laneOff
+    const posDir=c.dir>0
+    const y=sampleLane(z,posDir)
+    if(y<12||y>220){
+     carDummy.position.set(0,-9999,0);carDummy.scale.setScalar(.001);carDummy.updateMatrix()
+     carBody.setMatrixAt(i,carDummy.matrix);carCabin.setMatrixAt(i,carDummy.matrix)
+     if(showCarLights){for(let k=0;k<2;k++){headMesh.setMatrixAt(hi++,carDummy.matrix);tailMesh.setMatrixAt(ti++,carDummy.matrix)}}
+     continue
     }
-   }else{
-    carDummy.position.set(0,-9999,0);carDummy.scale.setScalar(.001);carDummy.updateMatrix()
-    for(let k=0;k<2;k++){headMesh.setMatrixAt(hi++,carDummy.matrix);tailMesh.setMatrixAt(ti++,carDummy.matrix)}
+    const slopePitch=atan2(sampleLane(z+(posDir?3:-3),posDir)-y,3)
+    carDummy.position.set(x,y+.72*(c.truck?1.35:1),zLane)
+    carDummy.rotation.set(-slopePitch,roadYaw,0,'YXZ')
+    carDummy.scale.set(c.truck?1.18:1,c.truck?1.55:1,c.truck?1.85:1)
+    carDummy.updateMatrix()
+    carBody.setMatrixAt(i,carDummy.matrix)
+
+    carDummy.position.y+=c.truck?.65:.58
+    carDummy.scale.set(c.truck?1.12:1,c.truck?.85:1,c.truck?1.95:1)
+    carDummy.updateMatrix()
+    carCabin.setMatrixAt(i,carDummy.matrix)
+
+    if(showCarLights){
+     const len=(c.truck?4.2:2.28),wid=(c.truck?.92:.78)
+     const fx=sin(roadYaw),fz=cos(roadYaw),rx=cos(roadYaw),rz=-sin(roadYaw)
+     for(const s of [-1,1]){
+      carDummy.scale.setScalar(1+lightsOn*.45)
+      carDummy.position.set(x+fx*len+rx*wid*s,y+.68,zLane+fz*len+rz*wid*s)
+      carDummy.updateMatrix();headMesh.setMatrixAt(hi++,carDummy.matrix)
+      carDummy.position.set(x-fx*len+rx*wid*s,y+.70,zLane-fz*len+rz*wid*s)
+      carDummy.updateMatrix();tailMesh.setMatrixAt(ti++,carDummy.matrix)
+     }
+    }
+   }
+   carBody.instanceMatrix.needsUpdate=true
+   carCabin.instanceMatrix.needsUpdate=true
+   if(showCarLights){
+    headMat.color.setRGB(2.4,2.25,1.85)
+    tailMat.color.setRGB(2.2,.18,.12)
+    headMesh.instanceMatrix.needsUpdate=true
+    tailMesh.instanceMatrix.needsUpdate=true
    }
   }
-  carBody.instanceMatrix.needsUpdate=true
-  carCabin.instanceMatrix.needsUpdate=true
-  headMesh.visible=tailMesh.visible=lightsOn>.08
-  if(headMesh.visible){
-   headMat.color.setRGB(2.4,2.25,1.85)
-   tailMat.color.setRGB(2.2,.18,.12)
-   headMesh.instanceMatrix.needsUpdate=true
-   tailMesh.instanceMatrix.needsUpdate=true
-  }
 
-  // Update Drifting Lake Sailboats
+  // Update Drifting Lake Sailboats (skip per-frame trig when high above clouds or >6.5km from lake)
+  const nearBoats=playerPos.y<1800&&hypot(wxP+350,wzP+3350)<6500
   for(const b of boats){
+   b.g.visible=nearBoats
+   if(!nearBoats)continue
    const a=b.a+clock*b.sp
    const bx=b.cx+cos(a)*b.r,bz=b.cz+sin(a)*b.r
    const hdg=atan2(-sin(a)*Math.sign(b.sp),-cos(a)*Math.sign(b.sp))

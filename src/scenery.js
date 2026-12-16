@@ -655,11 +655,14 @@ export function createSkyLife(scene){
  }
 
  const birdDummy=new T.Object3D()
- return (t,px,pz,L)=>{
+ return (t,px,pz,L,py=0)=>{
   const wrap=(v,c)=>v-L*Math.round((v-c)/L)
   for(const [i,b] of balloons.entries()){
    const bx=wrap(b.x+sin(t*b.sp+b.ph)*165,px)
    const bz=wrap(b.z+cos(t*b.sp*.8+b.ph)*125,pz)
+   const inRange=hypot(bx-px,bz-pz)<9500
+   b.g.visible=inRange
+   if(!inRange)continue
    const by=b.y+sin(t*.22+b.ph)*11
    b.g.position.set(bx,by,bz)
    b.g.rotation.y=sin(t*.08+b.ph)*.35
@@ -667,6 +670,9 @@ export function createSkyLife(scene){
    b.burner.visible=firing
    if(firing)b.burner.scale.setScalar(.88+.24*sin(t*19+i))
   }
+  const showBirds=py<1450
+  birdsBody.visible=birdsL.visible=birdsR.visible=showBirds
+  if(!showBirds)return
   for(let i=0;i<BIRD_N;i++){
    const fIdx=i%flocks.length,n=floor(i/flocks.length)
    const fl=flocks[fIdx]

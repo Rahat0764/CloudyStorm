@@ -1,7 +1,7 @@
 // Procedural high-detail STOL bush aircraft (S2-CS1): clearcoat aviation paint,
 // riveted panel bump map, NACA-2412 airfoil wings, articulated flaps/ailerons/
 // elevators/rudder/yoke/tailwheel, glass-cockpit interior, 3-blade scimitar prop
-// with motion-blur disc, aviation strobes, night landing beam & wingtip vortices.
+// with motion-blur disc, aviation wingtip nav lights & wingtip vortices (headlights removed).
 import * as T from 'three'
 import {batchStaticMeshes} from './batch.js'
 const V=T.Vector3,{sin,cos,PI,abs,max,min,sqrt,pow,sign}=Math,tau=PI*2
@@ -552,7 +552,7 @@ export function buildAircraft(scene,craft){
  if(scene)scene.add(puffMesh)
 
  let flapPos=0,vortexAcc=0
- const tipTmp=new V()
+ const tipTmp=new V(),prevTipTmp=new V()
 
  function spawnTouchdownSmoke(vel){
   for(const side of [-1,1])for(let k=0;k<3;k++){
@@ -584,12 +584,14 @@ export function buildAircraft(scene,craft){
   }
   throttleKnob.rotation.x=-.45+gas*.85
 
-  // Propeller rotation & motion-blur crossfade
+  // Propeller rotation & ambient-shaded motion-blur crossfade (never glows in the dark!)
   const rpm=playing?(16+gas*38):10
   prop.rotation.z+=dt*rpm
   propDisc.rotation.z-=dt*7.3
   const blur=playing?clamp((gas-.08)*1.25,0,1):.15
-  discMat.opacity=.05+.22*blur
+  discMat.opacity=.025+.10*blur
+  const propLit=clamp(1-night*.82-dusk*.24,.16,1)
+  discMat.color.setRGB(propLit,propLit,propLit)
   for(const b of blades)b.scale.z=1-.45*blur
 
   // Aviation strobes (double xenon flash) & anti-collision red beacon
@@ -611,12 +613,13 @@ export function buildAircraft(scene,craft){
   }
 
   // Wingtip condensation vortices (appear during high-G turns or inside cloud layer)
-  const inCloud=craft.position.y>1220&&craft.position.y<2380
+  const inCloud=craft.position.y>960&&craft.position.y<1820
   const vortexStrength=playing&&!underwater&&ias>24?clamp(max((abs(gload)-1.50)*.75,inCloud?.42:0),0,.68):0
   vortexAcc+=dt
   for(const v of vortices){
    tipTmp.set(v.side*5.53,1.10,-.24).applyQuaternion(craft.quaternion).add(craft.position)
-   if(!v.init||craft.position.distanceToSquared(new V(v.arr[0],v.arr[1],v.arr[2]))>900){
+   prevTipTmp.set(v.arr[0],v.arr[1],v.arr[2])
+   if(!v.init||craft.position.distanceToSquared(prevTipTmp)>900){
     for(let i=0;i<TRAIL;i++){v.arr[i*3]=tipTmp.x;v.arr[i*3+1]=tipTmp.y;v.arr[i*3+2]=tipTmp.z}
     v.init=true
    }else if(vortexAcc>=.016){

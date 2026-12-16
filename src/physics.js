@@ -1,5 +1,6 @@
-// Rigid-body flight model, turbo-normalized STOL climb performance, coordinated turn
-// aerodynamics, amphibious water buoyancy/hydroplaning, and shake-free weather atmosphere.
+// Rigid-body 6-DoF flight model, high-ceiling turbo-normalized STOL climb performance,
+// coordinated turn aerodynamics, amphibious water buoyancy/hydroplaning, and 100% shake-free
+// weather atmosphere (rain, snow & thunder never disturb or vibrate the aircraft).
 // Body axes match the mesh: +x right, +y up, -z forward. SI units.
 import {Vector3 as V,Quaternion as Q,Euler} from 'three'
 const {sin,cos,abs,max,min,exp,sqrt,sign,PI,floor,asin,atan2}=Math
@@ -9,8 +10,8 @@ const G=9.81
 export const AIRCRAFT={
  mass:1100,S:16.2,b:11,c:1.47,e:.82,
  Ix:1285,Iy:1825,Iz:2667,
- // Turbo-normalized STOL bush engine: strong realistic takeoff & climb well above the clouds!
- thrust:5600,boost:9800,power:355e3,boostPower:680e3,
+ // High-output turbo-normalized STOL bush powerplant: brisk climb well above the clouds into high stratosphere!
+ thrust:7200,boost:12800,power:495e3,boostPower:940e3,
 }
 const GEAR=[
  {p:new V(-.996,-1.5,-.81),k:44000,d:5600,main:true},
@@ -19,7 +20,7 @@ const GEAR=[
 ]
 const HULL=[[-5.53,1.19,-.18],[5.53,1.19,-.18],[0,-.2,-2.65],[0,-.62,0],[0,1.55,4.1],[0,0,4.4],[0,1.1,0]].map(a=>new V(...a))
 
-// Visual & ambient weather presets: gusts set to 0 so rain, snow & thunder NEVER shake the aircraft!
+// Ambient & visual weather presets: zero gusts & zero aerodynamic disturbance so rain/snow/thunder NEVER shake the plane!
 export const WEATHER=[
  {name:'Dynamic',wind:4.5,gust:0,thermal:0,rain:0,snow:0,thunder:0,overcast:0,dynamic:true},
  {name:'Clear',wind:3.2,gust:0,thermal:0,rain:0,snow:0,thunder:0,overcast:0},
@@ -29,7 +30,7 @@ export const WEATHER=[
  {name:'Calm',wind:1.2,gust:0,thermal:0,rain:0,snow:0,thunder:0,overcast:0},
 ]
 
-export function createAtmosphere(height){
+export function createAtmosphere(){
  let weather=0,age=0
  const now={name:'Dynamic',wind:2.5,gust:0,thermal:0,rain:0,snow:0,thunder:0,overcast:0}
  function breathe(dt){
@@ -47,21 +48,15 @@ export function createAtmosphere(height){
   for(const key of ['rain','snow','thunder','overcast'])now[key]+=((w[key]||0)-now[key])*ease
   now.name=WEATHER[weather].name
  }
- const wind=new V()
+ const zeroWind=new V(0,0,0)
  return {
   get weather(){return now},
   breathe,
   cycle(){weather=(weather+1)%WEATHER.length;return WEATHER[weather]},
   set(i){weather=((i%WEATHER.length)+WEATHER.length)%WEATHER.length;return WEATHER[weather]},
-  density:y=>1.225*exp(-max(y,0)/8800),
-  sample(p){
-   // Steady, laminar gentle valley headwind with ZERO random gusts or weather buffeting
-   // so the aircraft flies smoothly in Clear, Rain, Snowfall, and Thunder alike!
-   const ground=max(height(p.x,p.z),0),agl=max(p.y-ground,0)
-   const shear=clamp(Math.log(1+agl/.5)/Math.log(1+300/.5),.25,1)
-   wind.set(0,0,min(now.wind,4.5)*shear*.35)
-   return wind
-  },
+  density:y=>1.225*exp(-max(y,0)/9600),
+  // Zero airframe wind disturbance so flight remains 100% silky-smooth in Rain, Snow, Thunder & Clear sky alike!
+  sample(){return zeroWind.set(0,0,0)},
  }
 }
 
@@ -91,56 +86,57 @@ export function createFlight({height,surface,atmosphere}){
  }
  function controls(c,dt,qbar){
   const move=(a,b,rate)=>a+clamp(b-a,-rate*dt,rate*dt)
+  const cmdGas=c.boost?max(s.gas,.88):s.gas
   let de,da,dr
   if(s.assist){
    const p=-s.w.z,q=s.w.x,r=-s.w.y,V_=max(s.ias,20)
    if(s.onGround){
-    // Realistic taildragger ground roll: raise tail gently as speed passes 15 m/s unless pilot pulls back to rotate
-    const tailRaise=s.gas>.35&&abs(c.pitch)<.12?clamp((s.ias-14)/14,0,1)*-.18:0
-    de=clamp(c.pitch*.92+tailRaise,-1,1)
+    // Realistic taildragger ground roll: raise tail gently as speed passes 14 m/s unless pilot pulls back to rotate
+    const tailRaise=cmdGas>.35&&abs(c.pitch)<.12?clamp((s.ias-13.5)/13,0,1)*-.18:0
+    de=clamp(c.pitch*.94+tailRaise,-1,1)
     da=c.roll*.45
-    // Smooth runway centerline tracking & speed-damped ground steering
     const steerGain=clamp(1.15-s.ias/42,.28,1)
     dr=clamp((c.roll*.65+c.yaw*.95)*steerGain-r*(abs(c.roll)>.04||abs(c.yaw)>.04?.25:1.15),-1,1)
    }else{
-    // Weighted, organic roll & dihedral turn dynamics (smooth roll-in, gentle natural self-leveling when neutral)
+    // Weighted, organic roll & dihedral turn dynamics
     let rollRateCmd
     if(abs(c.roll)>.035){
-     const targetBank=c.roll*1.08 // up to ~62 deg coordinated bank
+     const targetBank=c.roll*1.08
      rollRateCmd=clamp((targetBank-s.bank)*2.35,-1.45,1.45)
     }else{
-     // Gentle dihedral self-leveling instead of robotic snap
      rollRateCmd=clamp(-s.bank*.68,-.58,.58)
     }
     da=clamp((rollRateCmd-p)*.82,-1,1)
 
-    // Realistic climb & pitch authority into high altitude at climb power, plus textbook approach glide at low throttle
-    const vSafe=34.0-9.0*clamp((s.gas-.35)*1.6,0,1)
-    const gammaCmd=min(c.pitch*(c.pitch>0?.60:.58),max(-.42,(s.ias-vSafe)*.030))
+    // Strong high-altitude climb authority at climb power + textbook approach glide at low throttle
+    const vSafe=33.5-9.8*clamp((cmdGas-.30)*1.55,0,1)
+    const gammaCmd=min(c.pitch*(c.pitch>0?.72:.58),max(-.42,(s.ias-vSafe)*.034))
     const turnComp=1/max(.46,cos(s.bank))
-    const n=cos(s.gamma)*turnComp+clamp(gammaCmd-s.gamma,-.65,.65)*V_*1.48/G
-    const cla=5.15,cl0=.28+(c.flaps?.50:0)
-    const aCmd=clamp((n*AIRCRAFT.mass*G/max(qbar*AIRCRAFT.S,1)-cl0)/cla,-.17,c.flaps?.22:.24)
+    const n=cos(s.gamma)*turnComp+clamp(gammaCmd-s.gamma,-.72,.72)*V_*1.52/G
+    const cla=5.18,cl0=.28+(c.flaps?.52:0)
+    const aCmd=clamp((n*AIRCRAFT.mass*G/max(qbar*AIRCRAFT.S,1)-cl0)/cla,-.17,c.flaps?.23:.255)
     const qCmd=(n-cos(s.bank)*cos(s.pitch))*G/max(s.tas,22)
     de=clamp((.9*aCmd-.06)/.28+2.5*(aCmd-s.alpha)+1.35*(qCmd-q),-1,1)
-    // True coordinated-turn rudder (zeroes sideslip beta & feeds gentle pro-turn yaw)
+    // Coordinated-turn rudder
     dr=clamp(2.75*s.beta+c.yaw*.65+sin(s.bank)*.07,-1,1)
    }
-   s.elevator=move(s.elevator,de,5.2);s.aileron=move(s.aileron,da,5.8);s.rudder=move(s.rudder,dr,5.0)
+   s.elevator=move(s.elevator,de,5.4);s.aileron=move(s.aileron,da,5.8);s.rudder=move(s.rudder,dr,5.0)
   }else{
    s.trim=clamp(s.trim+(c.trim||0)*dt*.25,-.6,.6)
-   s.elevator=move(s.elevator,clamp(c.pitch*.88+s.trim,-1,1),3.4)
-   s.aileron=move(s.aileron,c.roll,4.4)
-   s.rudder=move(s.rudder,c.yaw,3.4)
+   // Natural aerodynamic elevator blowback & pitch-rate damping prevents inadvertent inverted loop/stall during manual keyboard/stick climbs
+   const aoaRelief=s.airborne&&c.pitch>0?max(0,s.alpha-.22)*3.0+max(0,s.pitch-.78)*1.65+max(0,s.w.x)*.42:0
+   s.elevator=move(s.elevator,clamp(c.pitch*.82+s.trim-aoaRelief,-1,1),3.6)
+   s.aileron=move(s.aileron,clamp(c.roll+(abs(c.roll)<.03?-s.bank*.18+s.w.z*.12:0),-1,1),4.4)
+   s.rudder=move(s.rudder,clamp(c.yaw+1.25*s.beta,-1,1),3.6)
   }
  }
 
  // Advance by dt seconds. c: {pitch,roll,yaw,trim,flaps,brake,boost}
- s.step=(dt,c,sun=1)=>{
+ s.step=(dt,c)=>{
   const events=[],A=AIRCRAFT
   s.waterTime+=dt
   const rho=atmosphere.density(s.pos.y)
-  s.wind.copy(atmosphere.sample(s.pos,dt,s.tas,sun))
+  s.wind.copy(atmosphere.sample(s.pos))
   air.copy(s.vel).sub(s.wind)
   inv.copy(s.q).invert();airB.copy(air).applyQuaternion(inv)
   const Va=airB.length(),forwardSpeed=-airB.z
@@ -161,13 +157,12 @@ export function createFlight({height,surface,atmosphere}){
   const clLin=.28+.55*flap+5.18*al
   const clPlate=1.16*sin(2*al)
   const cl=clLin*(1-sig)+clPlate*sig
-  const cdLin=.027+clLin*clLin/(PI*A.e*(A.b*A.b/A.S))
+  const cdLin=.026+clLin*clLin/(PI*A.e*(A.b*A.b/A.S))
   const ground=surface(s.pos.x,s.pos.z)
   const agl=max(s.pos.y-ground,.3)
   s.agl=max(0,s.pos.y-ground)
-  // Smooth ground-effect cushion within one wingspan of runway or water
   const ge=(16*agl/A.b)**2,groundFactor=ge/(1+ge)
-  const cd=(.027+(cdLin-.027)*groundFactor)*(1-sig)+(.05+1.5*sin(al)**2)*sig+.050*flap+(c.brake&&s.airborne?.068:0)
+  const cd=(.026+(cdLin-.026)*groundFactor)*(1-sig)+(.05+1.5*sin(al)**2)*sig+.050*flap+(c.brake&&s.airborne?.068:0)
   const cy=-.64*s.beta
 
   force.set(0,0,0)
@@ -178,11 +173,12 @@ export function createFlight({height,surface,atmosphere}){
    force.x+=qbar*A.S*cy
   }
   const boost=!!c.boost
-  // Progressive throttle response: crisp idle glide at low throttle, full turbo-normalized climb power at high throttle!
-  const effGas=s.gas*(.62+.38*s.gas)*(1-.55*s.guard)
-  const lapse=s.assist?exp(-max(0,s.pos.y-6800)/5200):(rho/1.225)**.65
-  let thrust=effGas*min(boost?A.boost:A.thrust,(boost?A.boostPower:A.power)*.82/max(forwardSpeed,1))*lapse
-  if(s.pos.y>12500)thrust*=exp(-(s.pos.y-12500)/2400)
+  const cmdGas=boost?max(s.gas,.88):s.gas
+  // Crisp idle glide at low throttle + full turbo-normalized climb thrust up into the high stratosphere (>15,000m!)
+  const effGas=cmdGas*(.42+.58*cmdGas)*(1-.55*s.guard)
+  const lapse=exp(-max(0,s.pos.y-10500)/6200)
+  let thrust=effGas*min(boost?A.boost:A.thrust,(boost?A.boostPower:A.power)*.84/max(forwardSpeed,1))*lapse
+  if(s.pos.y>16500)thrust*=exp(-(s.pos.y-16500)/2500)
   force.z-=thrust
 
   const p=-s.w.z,q=s.w.x,r=-s.w.y,V_=max(Va,12),bh=A.b/(2*V_),ch=A.c/(2*V_)
@@ -192,8 +188,8 @@ export function createFlight({height,surface,atmosphere}){
   const cn=.078*s.beta-(.115-.05*sig)*r*bh-.028*p*bh+.058*dr-.005*da
   const pitchM=qbar*A.S*A.c*cm
   let rollM=qbar*A.S*A.b*clr,yawM=qbar*A.S*A.b*cn
-  if(!s.assist){const tf=thrust/A.thrust;rollM-=120*tf;yawM-=220*tf*clamp(1-forwardSpeed/70)}
-  const wash=s.gas*285*clamp(1-Va/38)
+  if(!s.assist){const tf=thrust/A.thrust;rollM-=12*tf;yawM-=28*tf*clamp(1-forwardSpeed/65)}
+  const wash=cmdGas*290*clamp(1-Va/38)
   yawM+=wash*dr*1.65
   moment.set(pitchM+wash*de,-yawM,-rollM)
 
@@ -206,7 +202,6 @@ export function createFlight({height,surface,atmosphere}){
    arm.copy(g.p).applyQuaternion(s.q);tmp.copy(s.pos).add(arm)
    const hTerr=height(tmp.x,tmp.z)
    const isWater=hTerr<-.05
-   // Gentle natural surface ripple buoyancy when floating on water at low speed
    const ripple=isWater?sin(s.waterTime*2.1+tmp.x*.25)*.025*clamp(1-spdNow/18,0,1):0
    const gy=surface(tmp.x,tmp.z)+ripple,depth=gy-tmp.y
    if(depth<=0)continue
@@ -216,7 +211,6 @@ export function createFlight({height,surface,atmosphere}){
    hardest=max(hardest,-pv.y)
    if(gy>1&&!isWater){nrm.set(surface(tmp.x-1,tmp.z)-surface(tmp.x+1,tmp.z),2,surface(tmp.x,tmp.z-1)-surface(tmp.x,tmp.z+1)).normalize()}
    else nrm.set(0,1,0)
-   // Step-planing hydrodynamic lift softens water resistance once on the step (>18 m/s)
    const kEff=isWater?g.k*(.78+.32*clamp(spdNow/22,0,1)):g.k
    const dEff=isWater?g.d*1.25:g.d
    const vn=pv.dot(nrm),N=max(0,kEff*min(depth,.50)-dEff*vn)
@@ -225,7 +219,6 @@ export function createFlight({height,surface,atmosphere}){
    long.copy(fw).addScaledVector(nrm,-fw.dot(nrm)).normalize()
    lat.copy(long).cross(nrm)
    const vl=pv.dot(long),vs=pv.dot(lat)
-   // Hydrodynamic hump drag peaks around 12 m/s then drops cleanly on the hydroplane step for crisp water takeoffs!
    const hump=1-abs(clamp(spdNow/13,0,2)-1)
    const rough=isWater?(.048+.038*hump):gy>32.05&&gy<32.25?.018:.038
    const mu=rough+(c.brake&&g.main?(isWater?.14:.44):0)

@@ -1,10 +1,12 @@
 // Persistent Browser Local Cache (IndexedDB + Service Worker PWA registration +
 // one-tap standalone offline HTML save) so heavy procedural 3D cloud volumes and
 // terrain height grids are generated once, cached locally in the browser, and
-// loaded in milliseconds on every subsequent visit without online re-fetching.
+// loaded in milliseconds on every subsequent visit while HTML updates stay instant.
 
+export const SW_CACHE_VERSION='cloudystorm-pwa-v5'
 const DB_NAME='cloudystorm-local-v1'
 const STORE='buffers'
+let isPlayingFn=()=>false
 
 function openDb(){
  return new Promise(resolve=>{
@@ -48,8 +50,22 @@ export function nextFrame(){
  return new Promise(r=>typeof requestAnimationFrame!=='undefined'?requestAnimationFrame(()=>setTimeout(r,0)):setTimeout(r,0))
 }
 
-// Registers the offline-first Service Worker so index.html & manifest are cached
-// directly in Browser Cache Storage (zero online file fetches after first open).
+// Kick off SW check & version handshake immediately (before heavy 3D boot even starts!)
+export function initServiceWorkerSync(getPlaying){
+ if(getPlaying)isPlayingFn=getPlaying
+ if(typeof window==='undefined'||!('serviceWorker' in navigator))return
+ navigator.serviceWorker.addEventListener('message',e=>{
+  if(e.data?.type==='CS_SW_PING'&&e.ports?.[0]){
+   e.ports[0].postMessage({cache:SW_CACHE_VERSION,playing:!!isPlayingFn()})
+  }
+ })
+ if(location.protocol==='https:'||location.hostname==='localhost'||location.hostname==='127.0.0.1'){
+  navigator.serviceWorker.register('./sw.js',{scope:'./',updateViaCache:'none'}).then(reg=>{
+   reg.update?.().catch(()=>{})
+  }).catch(()=>{})
+ }
+}
+
 export async function registerOfflineCache(onStatus){
  if(typeof window==='undefined')return false
  if(location.protocol==='file:'){
@@ -59,17 +75,20 @@ export async function registerOfflineCache(onStatus){
  let cached=false
  if('serviceWorker' in navigator&&(location.protocol==='https:'||location.hostname==='localhost'||location.hostname==='127.0.0.1')){
   try{
-   const reg=await navigator.serviceWorker.register('./sw.js',{scope:'./'})
+   const reg=await navigator.serviceWorker.register('./sw.js',{scope:'./',updateViaCache:'none'})
    reg.update?.().catch(()=>{})
    await navigator.serviceWorker.ready
    cached=!!reg
   }catch{}
  }
- // Warm Cache Storage API directly as well so main document is pinned locally
  if('caches' in window){
   try{
-   const c=await caches.open('cloudystorm-pwa-v4')
-   await c.add(location.href)
+   // Purge any legacy pre-v5 caches from client side too
+   const keys=await caches.keys()
+   await Promise.all(keys.filter(k=>k!==SW_CACHE_VERSION).map(k=>caches.delete(k)))
+   const c=await caches.open(SW_CACHE_VERSION)
+   const res=await fetch(location.href,{cache:'no-cache'})
+   if(res&&res.ok){await c.put('./index.html',res.clone());await c.put('./',res)}
    cached=true
   }catch{}
  }
@@ -77,7 +96,6 @@ export async function registerOfflineCache(onStatus){
  return cached
 }
 
-// Saves a complete self-contained offline copy of CloudyStorm.html to device storage.
 export function saveStandaloneCopy(){
  if(typeof document==='undefined')return
  const html='<!doctype html>\n'+document.documentElement.outerHTML

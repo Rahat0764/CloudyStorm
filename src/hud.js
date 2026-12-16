@@ -1,29 +1,17 @@
-// Clean Heading-Up Alpine Navigation Radar minimap (showing Lake, Winding Alpine River,
-// Valley Highway, Runway 36/18 ILS approach centerline, and Golden Ring waypoints).
-// Center-screen gyro pitch ladder removed for an unobstructed panoramic flight view!
+// Clean Corner-Only Heading-Up Alpine Navigation Radar minimap (showing Lake, Winding
+// Alpine River, Valley Highway, Runway 36/18 ILS approach centerline, and Golden Rings).
+// Zero center-screen gyro/reticle overlays — 100% unobstructed panoramic flight view!
 const {sin,cos,PI,abs,max,min,hypot,round}=Math,tau=PI*2
 
-export function createHud({pfdCanvas,radarCanvas,roadAt,riverX,gates,L}){
- const pctx=pfdCanvas?.getContext?.('2d')
+export function createHud({radarCanvas,roadAt,riverX,gates,L}){
  const rctx=radarCanvas.getContext('2d')
- let pw=0,ph=0,rw=0,rh=0,dpr=1,lastRadar=-1,wasRadarVis=false
+ let rw=0,rh=0,dpr=1,lastRadar=-1,wasRadarVis=false
 
  function resize(){
-  dpr=min(window.devicePixelRatio||1,2.5)
-  if(pfdCanvas){
-   const pr=pfdCanvas.getBoundingClientRect()
-   pw=max(1,round(pr.width*dpr));ph=max(1,round(pr.height*dpr))
-   if(pfdCanvas.width!==pw||pfdCanvas.height!==ph){pfdCanvas.width=pw;pfdCanvas.height=ph}
-   pctx?.clearRect(0,0,pw,ph)
-  }
+  dpr=min(window.devicePixelRatio||1,2.25)
   const rr=radarCanvas.getBoundingClientRect()
   rw=max(1,round(rr.width*dpr));rh=max(1,round(rr.height*dpr))
   if(radarCanvas.width!==rw||radarCanvas.height!==rh){radarCanvas.width=rw;radarCanvas.height=rh}
- }
-
- function drawPfd(){
-  // Center gyro HUD intentionally disabled for an unobstructed view
-  if(pctx&&pw>0)pctx.clearRect(0,0,pw,ph)
  }
 
  function drawRadar({pos,yaw,gate,free,clock,visible}){
@@ -32,7 +20,7 @@ export function createHud({pfdCanvas,radarCanvas,roadAt,riverX,gates,L}){
    return
   }
   wasRadarVis=true
-  if(abs(clock-lastRadar)<.045)return
+  if(abs(clock-lastRadar)<.055)return
   lastRadar=clock
   rctx.clearRect(0,0,rw,rh)
   const cx=rw*.5,cy=rh*.5,rad=min(rw,rh)*.5-2*dpr
@@ -53,61 +41,56 @@ export function createHud({pfdCanvas,radarCanvas,roadAt,riverX,gates,L}){
   rctx.save()
   rctx.translate(cx,cy)
   rctx.rotate(yaw)
-  const toMap=(x,z)=>[(x-wx)*m2px,(z-wz)*m2px]
+  const toMap=(tx,tz)=>[(tx-wx)*m2px,(tz-wz)*m2px]
 
-  // 1. Winding Alpine River Curve
+  // 1. Winding Alpine River Ribbon
   if(riverX){
-   rctx.strokeStyle='rgba(48,188,216,.52)'
-   rctx.lineWidth=max(2.4*dpr,105*m2px)
+   rctx.strokeStyle='rgba(46,168,218,.52)'
+   rctx.lineWidth=max(2.6*dpr,115*m2px)
    rctx.lineCap='round'
    rctx.beginPath()
-   let startedRiver=false
-   for(let dz=-range*1.25;dz<=range*1.25;dz+=200){
-    const sz=wz+dz,sx=riverX(sz)
-    const [mx,mz]=toMap(sx,sz)
-    if(!startedRiver){rctx.moveTo(mx,mz);startedRiver=true}
-    else rctx.lineTo(mx,mz)
+   let firstR=true
+   for(let z=wz-range*1.15;z<=wz+range*1.15;z+=240){
+    const [mx,mz]=toMap(riverX(z),z)
+    if(firstR){rctx.moveTo(mx,mz);firstR=false}else rctx.lineTo(mx,mz)
    }
    rctx.stroke()
   }
 
-  // 2. Alpine Lake Silhouette
+  // 2. Alpine Lake
   const [lx,lz]=toMap(-350,-3350)
-  rctx.fillStyle='rgba(42,175,204,.46)'
-  rctx.strokeStyle='rgba(118,228,248,.48)'
-  rctx.lineWidth=1.2*dpr
+  rctx.fillStyle='rgba(38,148,204,.50)'
+  rctx.strokeStyle='rgba(125,216,255,.48)'
+  rctx.lineWidth=1*dpr
   rctx.beginPath()
   rctx.ellipse(lx,lz,1250*m2px,1500*m2px,0,0,tau)
   rctx.fill();rctx.stroke()
 
-  // 3. Valley Highway Curve
-  rctx.strokeStyle='rgba(224,230,240,.32)'
-  rctx.lineWidth=1.5*dpr
+  // 3. Winding Valley Highway
+  rctx.strokeStyle='rgba(232,208,150,.36)'
+  rctx.lineWidth=1.4*dpr
   rctx.beginPath()
-  let startedRoad=false
-  for(let dz=-range*1.2;dz<=range*1.2;dz+=220){
-   const sz=wz+dz,sx=roadAt(sz)
-   const [mx,mz]=toMap(sx,sz)
-   if(!startedRoad){rctx.moveTo(mx,mz);startedRoad=true}
-   else rctx.lineTo(mx,mz)
+  let first=true
+  for(let z=wz-range*1.15;z<=wz+range*1.15;z+=260){
+   const [mx,mz]=toMap(roadAt(z),z)
+   if(first){rctx.moveTo(mx,mz);first=false}else rctx.lineTo(mx,mz)
   }
   rctx.stroke()
 
-  // 4. Lakeshore Runway 36/18 + Extended Approach Centerlines
-  const [rx0,rz0]=toMap(865,-3350)
-  rctx.strokeStyle='rgba(110,255,184,.38)'
-  rctx.lineWidth=1.2*dpr
+  // 4. Runway 36 / 18 + Dashed ILS Extended Centerline
+  const [rx1,rz1]=toMap(865,-2690)
+  const [rx2,rz2]=toMap(865,-4010)
+  const [ix1,iz1]=toMap(865,-900)
+  const [ix2,iz2]=toMap(865,-5800)
+  rctx.strokeStyle='rgba(115,248,186,.36)'
+  rctx.lineWidth=1*dpr
   rctx.setLineDash([3*dpr,3*dpr])
-  rctx.beginPath()
-  rctx.moveTo(rx0,rz0-2100*m2px);rctx.lineTo(rx0,rz0+2100*m2px)
-  rctx.stroke()
+  rctx.beginPath();rctx.moveTo(ix1,iz1);rctx.lineTo(ix2,iz2);rctx.stroke()
   rctx.setLineDash([])
-
   rctx.strokeStyle='#ffffff'
   rctx.lineWidth=max(2.6*dpr,58*m2px)
-  rctx.beginPath()
-  rctx.moveTo(rx0,rz0-660*m2px);rctx.lineTo(rx0,rz0+660*m2px)
-  rctx.stroke()
+  rctx.lineCap='butt'
+  rctx.beginPath();rctx.moveTo(rx1,rz1);rctx.lineTo(rx2,rz2);rctx.stroke()
 
   // 5. Golden Ring Route Waypoints
   if(!free&&gates){
@@ -164,5 +147,5 @@ export function createHud({pfdCanvas,radarCanvas,roadAt,riverX,gates,L}){
   rctx.restore()
  }
 
- return {resize,drawPfd,drawRadar}
+ return {resize,drawRadar}
 }

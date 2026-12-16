@@ -1,19 +1,18 @@
-// GPU-accelerated Dynamic Weather FX (0.00ms per-particle CPU loop!):
-// 1. 3,200 instanced 3D particles wrapped seamlessly around cameraPosition inside
-//    the Vertex Shader: wind- & airspeed-slanted silver Rain Streaks OR 3D swirling
-//    Alpine Snowflakes (fading naturally when climbing above the storm cloud tops!).
+// GPU-accelerated Shake-Free Dynamic Weather FX (0.00ms per-particle CPU loop):
+// 1. 3,000 instanced 3D particles wrapped seamlessly around cameraPosition inside
+//    the Vertex Shader with incrementally integrated drift phase (zero vel*uTime jitter!)
 // 2. Volumetric Cloud Sheet-Lightning + 3D Forked Cloud-to-Ground Lightning Bolts
-//    with realistic speed-of-sound delayed rolling Thunder triggers.
+//    with speed-of-sound delayed rolling Thunder triggers, clearing cleanly above the clouds.
 import * as T from 'three'
 const V=T.Vector3,{sin,cos,PI,max,min,pow}=Math,tau=PI*2
 const clamp=(x,a=0,b=1)=>max(a,min(b,x))
 
 export const lightningUniform={value:0}
-export const lightningPosUniform={value:new V(0,1650,-3000)}
+export const lightningPosUniform={value:new V(0,1280,-3000)}
 export const overcastUniform={value:0}
 
 export function createWeatherFX(scene,{onThunder}={}){
- const COUNT=3200
+ const COUNT=3000
  const base=new T.BufferGeometry()
  base.setAttribute('position',new T.Float32BufferAttribute([
   -.5,-.5,0,  .5,-.5,0,  .5,.5,0,
@@ -35,15 +34,17 @@ export function createWeatherFX(scene,{onThunder}={}){
   seeds[i*4]=rnd()
   seeds[i*4+1]=rnd()
   seeds[i*4+2]=rnd()
-  seeds[i*4+3]=.65+rnd()*.75
+  seeds[i*4+3]=.68+rnd()*.70
  }
  inst.setAttribute('aSeed',new T.InstancedBufferAttribute(seeds,4))
  inst.instanceCount=COUNT
 
+ // Box dimensions chosen so (360, 240, 360) is an exact integer multiple of BOTH rain (72,48,72) and snow (60,40,60)!
  const precipUniforms={
   uTime:{value:0},
   uCamPos:{value:new V()},
-  uDrift:{value:new V(0,-28,0)},
+  uDriftOffset:{value:new V()},
+  uStreakVel:{value:new V(0,-27,0)},
   uRain:{value:0},
   uSnow:{value:0},
   uLight:{value:1},
@@ -57,41 +58,41 @@ export function createWeatherFX(scene,{onThunder}={}){
    precision highp float;
    attribute vec4 aSeed;
    uniform float uTime,uRain,uSnow;
-   uniform vec3 uCamPos,uDrift;
+   uniform vec3 uCamPos,uDriftOffset,uStreakVel;
    varying vec2 vUv;
    varying float vAlpha,vSnow;
    void main(){
     vUv=uv;
     float isSnow=step(uRain+.001,uSnow);
     vSnow=isSnow;
-    vec3 box=mix(vec3(72.,48.,72.),vec3(62.,42.,62.),isSnow);
+    vec3 box=mix(vec3(72.,48.,72.),vec3(60.,40.,60.),isSnow);
 
+    // Constant per-particle terminal fall speed * uTime + smoothly integrated CPU drift offset (zero d(vel)/dt * uTime shake!)
     float fallSpd=mix(27.,3.1,isSnow)*aSeed.w;
-    vec3 vel=vec3(uDrift.x, -fallSpd+uDrift.y*.22, uDrift.z);
-    vec3 worldOff=aSeed.xyz*box + vel*uTime;
+    vec3 worldOff=aSeed.xyz*box+uDriftOffset+vec3(0.,-fallSpd*uTime,0.);
 
     if(isSnow>.5){
      float ph=aSeed.w*31.+aSeed.x*17.;
-     worldOff.x+=sin(uTime*1.65+ph)*1.65+cos(uTime*.85+aSeed.z*13.)*.9;
-     worldOff.z+=cos(uTime*1.52+ph)*1.65+sin(uTime*.92+aSeed.y*11.)*.9;
-     worldOff.y+=sin(uTime*2.1+ph)*.35;
+     worldOff.x+=sin(uTime*1.55+ph)*1.5+cos(uTime*.82+aSeed.z*13.)*.85;
+     worldOff.z+=cos(uTime*1.45+ph)*1.5+sin(uTime*.88+aSeed.y*11.)*.85;
+     worldOff.y+=sin(uTime*1.95+ph)*.32;
     }
 
     vec3 rel=mod(worldOff-uCamPos+box*.5,box)-box*.5;
     vec3 wPos=uCamPos+rel;
 
     float dist=length(rel);
-    float edgeFade=(1.-smoothstep(box.x*.34,box.x*.5,dist))*smoothstep(1.1,3.2,dist);
+    float edgeFade=(1.-smoothstep(box.x*.34,box.x*.5,dist))*smoothstep(1.3,3.5,dist);
     vAlpha=edgeFade*clamp(uRain+uSnow,0.,1.);
 
     vec3 toCam=normalize(uCamPos-wPos+vec3(1e-5,1e-5,0.));
-    vec3 motionDir=normalize(vel+vec3(0.,-1e-3,1e-4));
-    vec3 upAxis=isSnow>.5?vec3(viewMatrix[0][1],viewMatrix[1][1],viewMatrix[2][1]):motionDir;
+    vec3 streakDir=normalize(vec3(uStreakVel.x,-fallSpd+uStreakVel.y,uStreakVel.z)+vec3(0.,-1e-3,1e-4));
+    vec3 upAxis=isSnow>.5?vec3(viewMatrix[0][1],viewMatrix[1][1],viewMatrix[2][1]):streakDir;
     vec3 rightAxis=normalize(cross(toCam,upAxis)+vec3(1e-4,1e-5,0.));
     if(isSnow>.5)upAxis=normalize(cross(rightAxis,toCam)+vec3(0.,1e-4,0.));
 
-    float w=mix(.024,.15+aSeed.w*.09,isSnow);
-    float h=mix(1.15+aSeed.w*.75,.15+aSeed.w*.09,isSnow);
+    float w=mix(.023,.15+aSeed.w*.09,isSnow);
+    float h=mix(1.12+aSeed.w*.72,.15+aSeed.w*.09,isSnow);
     vec3 finalPos=wPos+rightAxis*(position.x*w)+upAxis*(position.y*h);
     gl_Position=projectionMatrix*viewMatrix*vec4(finalPos,1.);
    }`,
@@ -111,8 +112,8 @@ export function createWeatherFX(scene,{onThunder}={}){
     }else{
      float across=max(1e-4,1.-abs(vUv.x-.5)*2.);
      float along=sin(clamp(vUv.y,0.,1.)*3.14159);
-     alpha=pow(across,1.6)*along*vAlpha*.46;
-     col=vec3(.74,.84,.96)*(.35+.75*uLight+uFlash*1.4);
+     alpha=pow(across,1.6)*along*vAlpha*.44;
+     col=vec3(.74,.84,.96)*(.35+.75*uLight+uFlash*1.35);
     }
     if(alpha<.008)discard;
     gl_FragColor=vec4(col,alpha);
@@ -144,22 +145,22 @@ export function createWeatherFX(scene,{onThunder}={}){
    boltPositions[o]=x0;boltPositions[o+1]=y0;boltPositions[o+2]=z0
    boltPositions[o+3]=x1;boltPositions[o+4]=y1;boltPositions[o+5]=z1
   }
-  const topY=1480+rnd()*260
+  const topY=1160+rnd()*240
   const steps=26
   let cx=bx,cy=topY,cz=bz
   for(let i=1;i<=steps;i++){
    const t=i/steps
    const ny=topY+(groundY-topY)*t
-   const nx=bx+(rnd()-.5)*190*sin(t*PI)+(rnd()-.5)*65
-   const nz=bz+(rnd()-.5)*190*sin(t*PI)+(rnd()-.5)*65
+   const nx=bx+(rnd()-.5)*185*sin(t*PI)+(rnd()-.5)*60
+   const nz=bz+(rnd()-.5)*185*sin(t*PI)+(rnd()-.5)*60
    addSeg(cx,cy,cz,nx,ny,nz)
    if(i>3&&i<21&&rnd()<.34){
     let fx=nx,fy=ny,fz=nz
-    const dirX=(rnd()-.5)*240,dirZ=(rnd()-.5)*240
+    const dirX=(rnd()-.5)*230,dirZ=(rnd()-.5)*230
     for(let k=0;k<6;k++){
-     const nfx=fx+dirX*.22+(rnd()-.5)*45
+     const nfx=fx+dirX*.22+(rnd()-.5)*42
      const nfy=fy-(topY-groundY)*.055
-     const nfz=fz+dirZ*.22+(rnd()-.5)*45
+     const nfz=fz+dirZ*.22+(rnd()-.5)*42
      addSeg(fx,fy,fz,nfx,nfy,nfz)
      fx=nfx;fy=nfy;fz=nfz
     }
@@ -168,16 +169,18 @@ export function createWeatherFX(scene,{onThunder}={}){
   }
   boltGeo.setDrawRange(0,ptr*2)
   boltGeo.attributes.position.needsUpdate=true
-  lightningPosUniform.value.set(bx,topY*.75,bz)
+  lightningPosUniform.value.set(bx,topY*.78,bz)
  }
 
  let rainCur=0,snowCur=0,snowCover=0,wetness=0,overcast=0
  let nextStrike=2.4,strikeAge=99,strikePower=0
+ const smoothDrift=new V()
+ let offX=0,offY=0,offZ=0
 
- function update({dt,clock,camPos,craftVel,windVec,weatherState,height,daylight,underwater}){
-  // Above the storm cloud tops (>1950..2400m), precipitation naturally clears into bright upper sky!
-  const belowCloudTop=1-clamp((camPos.y-1920)/480,0,1)
-  const freezeMix=clamp((camPos.y-1450)/420,0,1)
+ function update({dt,clock,camPos,craftVel,weatherState,height,daylight,underwater}){
+  // Above the storm cloud tops (>1,480..1,840m), precipitation clears into bright blue/starry upper sky!
+  const belowCloudTop=1-clamp((camPos.y-1480)/360,0,1)
+  const freezeMix=clamp((camPos.y-1150)/340,0,1)
   const rawRain=(weatherState.rain||0)*(1-freezeMix)*belowCloudTop
   const rawSnow=clamp((weatherState.snow||0)+(weatherState.rain||0)*freezeMix,0,1)*belowCloudTop
   const wantOvercast=weatherState.overcast||0
@@ -225,13 +228,24 @@ export function createWeatherFX(scene,{onThunder}={}){
   const active=!underwater&&(rainCur>.015||snowCur>.015)
   precipMesh.visible=active
   if(active){
+   const wSpd=weatherState.wind||0
+   const tx=-(craftVel?.x||0)*.24
+   const ty=-(craftVel?.y||0)*.16
+   const tz=wSpd*.45-(craftVel?.z||0)*.24
+   const k=1-Math.exp(-dt*5.5)
+   smoothDrift.x+=(tx-smoothDrift.x)*k
+   smoothDrift.y+=(ty-smoothDrift.y)*k
+   smoothDrift.z+=(tz-smoothDrift.z)*k
+
+   // Wrap seamlessly at LCM(72,60)=360 and LCM(48,40)=240 so phase never jumps or loses fp32 precision!
+   offX=((offX+smoothDrift.x*dt)%360+360)%360
+   offY=((offY+smoothDrift.y*dt)%240+240)%240
+   offZ=((offZ+smoothDrift.z*dt)%360+360)%360
+
    precipUniforms.uTime.value=clock
    precipUniforms.uCamPos.value.copy(camPos)
-   precipUniforms.uDrift.value.set(
-    (windVec?.x||0)-(craftVel?.x||0)*.36,
-    -(craftVel?.y||0)*.25,
-    (windVec?.z||0)-(craftVel?.z||0)*.36,
-   )
+   precipUniforms.uDriftOffset.value.set(offX,offY,offZ)
+   precipUniforms.uStreakVel.value.copy(smoothDrift)
    precipUniforms.uRain.value=rainCur
    precipUniforms.uSnow.value=snowCur
    precipUniforms.uLight.value=clamp(.22+(daylight?.day||0)*.85,0,1.1)
