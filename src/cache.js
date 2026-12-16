@@ -68,7 +68,7 @@ export async function registerOfflineCache(onStatus){
  // Warm Cache Storage API directly as well so main document is pinned locally
  if('caches' in window){
   try{
-   const c=await caches.open('cloudystorm-shell-v3')
+   const c=await caches.open('cloudystorm-pwa-v4')
    await c.add(location.href)
    cached=true
   }catch{}

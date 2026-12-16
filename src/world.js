@@ -76,7 +76,7 @@ function createRunwayTexture(){
  return t
 }
 
-export function createWorld({scene,settlements,height,roadAt,L}){
+export function createWorld({scene,settlements,height,roadAt,riverX,L}){
  const airport=new T.Group()
  airport.position.set(865,32.18,-3350)
  ;(settlements||scene).add(airport)
@@ -308,17 +308,67 @@ export function createWorld({scene,settlements,height,roadAt,L}){
  }
  settlements.add(carBody,carCabin,headMesh,tailMesh)
 
- // 8. Graceful Alpine Lake Sailboats on Clear Lake (-350, 0, -3350)
+ // 8. Scenic Multi-Arch Stone River Bridges + Waterside Timber Piers + Sailboats
+ const bridgeGroup=new T.Group()
+ const stoneBridgeMat=mat(0x9b9284,.88,.04)
+ const stoneTrimMat=mat(0xc9bfae,.84,.04)
+ if(riverX){
+  for(const bz of [-1250,-5450,1450,4150,-7850]){
+   const rx=riverX(bz),rxNext=riverX(bz+12),rAngle=atan2(rxNext-rx,12)
+   // Measure exact riverbank terrace span & bank elevation at bz so abutments sit flush on both shores
+   let halfSpan=68,bankH=11.5
+   for(let d=52;d<=135;d+=6){
+    const hL=height(rx-d,bz),hR=height(rx+d,bz)
+    if(hL>8.5&&hR>8.5){halfSpan=d;bankH=min(24,(hL+hR)*.5);break}
+   }
+   const wSpan=halfSpan*2+10
+   const deckY=max(10.5,bankH+.4)
+   const br=new T.Group()
+   br.position.set(rx,0,bz)
+   br.rotation.y=rAngle+PI/2
+   // Roadway deck + stone parapet walls + shore abutment plinths
+   box(br,apronMat,0,deckY,0,10.5,.75,wSpan)
+   for(const sx of [-4.8,4.8])box(br,stoneTrimMat,sx,deckY+1.0,0,.85,1.35,wSpan)
+   for(const end of [-1,1]){
+    const endH=max(2,height(rx+end*(halfSpan+14),bz))
+    const rampY=(deckY+endH)*.5
+    const ramp=box(br,stoneBridgeMat,0,rampY-.4,end*(wSpan*.5+13),10.8,2.2,28)
+    ramp.rotation.x=end*clamp((deckY-endH)/28,-.22,.28)
+   }
+   // Masonry river piers + cutwaters + warm bridge lanterns
+   const nPiers=max(3,floor(wSpan/36))
+   for(let p=0;p<=nPiers;p++){
+    const pz=-wSpan*.40+p*(wSpan*.80/nPiers)
+    box(br,stoneBridgeMat,0,deckY*.5-5,pz,11.4,deckY+10,4.6)
+    for(const sx of [-4.8,4.8]){
+     cyl(br,darkSteel,sx,deckY+2.6,pz,.10,.12,2.1,6,false)
+     const bl=new T.Mesh(new T.SphereGeometry(.30,8,6),warmGlow)
+     bl.position.set(sx,deckY+3.7,pz);br.add(bl)
+    }
+   }
+   bridgeGroup.add(br)
+  }
+  // Cozy Wooden Lakeshore Pier anchored directly into the eastern sandy beach (x=584 -> x=540 shallow cove)
+  const pier=new T.Group();pier.position.set(584,1.45,-3350);bridgeGroup.add(pier)
+  const woodPierMat=mat(0x6e4b2e,.88,.04)
+  box(pier,woodPierMat,-21,0,0,46,.38,5.6)
+  box(pier,woodPierMat,-41,0,8,7.5,.38,18)
+  for(let px=-42;px<=0;px+=7)for(const pz of [-2.4,2.4])cyl(pier,woodPierMat,px,-3.6,pz,.22,.22,7.6,6)
+  batchStaticMeshes(bridgeGroup)
+  settlements.add(bridgeGroup)
+ }
+
+ // Graceful Alpine Lake & River Sailboats
  const boats=[]
  const sailMat=new T.MeshStandardMaterial({color:0xfaf6ec,roughness:.55,side:T.DoubleSide})
- const hullColors=[0x16385c,0xb83227,0xf5f0e4,0x23685a]
+ const hullColors=[0x16385c,0xb83227,0xf5f0e4,0x23685a,0xd48b2a]
  const sailGeo=new T.BufferGeometry()
  sailGeo.setAttribute('position',new T.Float32BufferAttribute([
   0,0,0,  0,9.6,0,  0,.5,4.6,
   0,.8,-.3, 0,8.2,0, 0,1.0,-3.1,
  ],3))
  sailGeo.computeVertexNormals()
- for(let i=0;i<9;i++){
+ for(let i=0;i<12;i++){
   const b=new T.Group()
   const hull=new T.Mesh(new T.CylinderGeometry(1.4,.85,8.2,10),mat(hullColors[i%hullColors.length],.35,.12))
   hull.rotation.x=PI/2;hull.scale.set(1,.42,1);hull.position.y=.25;hull.castShadow=true
@@ -329,12 +379,12 @@ export function createWorld({scene,settlements,height,roadAt,L}){
   b.add(hull,deckB,mast,sail,lantern)
   batchStaticMeshes(b,new Set([lantern]))
   settlements.add(b)
-  const ang=i/9*tau+rnd()*.4,rad=210+rnd()*640
+  const ang=i/12*tau+rnd()*.4,rad=155+rnd()*510
   boats.push({
    g:b,lantern,
-   cx:-350+cos(ang)*rad*.8,
-   cz:-3350+sin(ang)*rad*1.05,
-   r:75+rnd()*150,
+   cx:-350+cos(ang)*rad*.80,
+   cz:-3350+sin(ang)*rad*1.02,
+   r:55+rnd()*95,
    a:rnd()*tau,
    sp:(.016+rnd()*.018)*(i%2?1:-1),
    ph:rnd()*tau,

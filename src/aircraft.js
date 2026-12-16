@@ -386,16 +386,7 @@ export function buildAircraft(scene,craft){
   // Fuel filler cap on upper wing
   add(new T.CylinderGeometry(.065,.065,.02,14),chrome,side*1.45,1.05,-.22)
 
-  // Wing Leading-Edge LED Landing Light + Soft Volumetric Beam Cone
-  const lampLens=add(new T.SphereGeometry(.065,12,10),new T.MeshBasicMaterial({color:0xfff7dd}),side*2.35,1.00,-.63,craft,false)
-  lampLens.scale.set(1.3,.75,.5)
-  const coneGeo=new T.ConeGeometry(1.8,14,18,1,true)
-  coneGeo.translate(0,-7,0);coneGeo.rotateX(PI/2-.10)
-  const coneMat=new T.MeshBasicMaterial({color:0xfff3cc,transparent:true,opacity:0,depthWrite:false,side:T.DoubleSide,blending:T.AdditiveBlending})
-  const cone=add(coneGeo,coneMat,side*2.35,.98,-.68,craft,false)
-  wingLights.push({lens:lampLens,cone,coneMat})
-
-  // Wingtip Red/Green Nav Light + White Xenon Strobe
+  // Wingtip Red/Green Nav Light + White Xenon Strobe (front headlight removed for clean aesthetics)
   const navCol=side<0?0xff2e1f:0x2bff9e
   const nav=add(new T.SphereGeometry(.055,12,10),new T.MeshBasicMaterial({color:navCol}),side*5.53,1.12,-.36,craft,false)
   const strobe=add(new T.SphereGeometry(.062,12,10),new T.MeshBasicMaterial({color:0xffffff}),side*5.54,1.13,-.22,craft,false)
@@ -415,12 +406,6 @@ export function buildAircraft(scene,craft){
   const decal=add(new T.PlaneGeometry(1.92,.44),new T.MeshBasicMaterial({map:wingRegTex,transparent:true,alphaTest:.3}),-2.45,1.125,-.14,craft,false)
   decal.rotation.order='ZXY';decal.rotation.x=-PI/2;decal.rotation.z=-.046
  }
-
- // Real forward SpotLight attached to aircraft nose/wings for night & dusk landings
- const landingSpot=new T.SpotLight(0xfff2d2,0,260,PI/5.2,.55,1.2)
- landingSpot.position.set(0,.95,-.75)
- landingSpot.target.position.set(0,-1.8,-28)
- craft.add(landingSpot,landingSpot.target)
 
  // 5. Empennage: Airfoil Horizontal Stabilizer + Hinged Elevators + Vertical Fin + Hinged Rudder
  const elevators=[]
@@ -578,7 +563,7 @@ export function buildAircraft(scene,craft){
   }
  }
 
- function animate({dt,clock,playing,gas,elevator=0,aileron=0,rudder=0,flapsDown=false,gload=1,ias=0,night=0,dusk=0,agl=100,underwater=false}){
+ function animate({dt,clock,playing,gas,elevator=0,aileron=0,rudder=0,flapsDown=false,gload=1,ias=0,night=0,dusk=0,agl=100,onWater=false,underwater=false,vel=null}){
   // Smooth hydraulic flap actuator (0..1 over ~0.9s)
   const wantFlap=flapsDown?1:0
   flapPos+=clamp(wantFlap-flapPos,-dt*1.25,dt*1.25)
@@ -615,17 +600,19 @@ export function buildAircraft(scene,craft){
    if(w.strobe)w.strobe.visible=flash&&!underwater
   }
 
-  // Landing lights activate automatically at dusk/night or when flaps are down / low approach
-  const lampPower=underwater?0:clamp(max(night+dusk*.75,flapsDown||agl<95?.85:.15),0,1)
-  landingSpot.intensity=lampPower*(18+55*night)
-  const coneAlpha=lampPower*(.025+.09*night+.05*dusk)
-  for(const w of wingLights){
-   if(w.coneMat){w.coneMat.opacity=coneAlpha;w.cone.visible=coneAlpha>.01}
+  // Hydroplaning water spray rooster-tail wakes behind tundra tyres on river/lake
+  if(playing&&onWater&&!underwater&&ias>5&&(clock*60|0)%2===0){
+   for(const side of [-1,1]){
+    tipTmp.set(.996*side,-.95,-.55).applyQuaternion(craft.quaternion).add(craft.position)
+    const p=puffs[puffIdx=(puffIdx+1)%PUFFS]
+    p.x=tipTmp.x;p.y=.12;p.z=tipTmp.z;p.age=.28
+    p.vx=(vel?.x||0)*.18+side*2.2;p.vz=(vel?.z||0)*.18
+   }
   }
 
   // Wingtip condensation vortices (appear during high-G turns or inside cloud layer)
-  const inCloud=craft.position.y>2250&&craft.position.y<3750
-  const vortexStrength=playing&&!underwater&&ias>26?clamp(max((abs(gload)-1.55)*.75,inCloud?.38:0),0,.65):0
+  const inCloud=craft.position.y>1220&&craft.position.y<2380
+  const vortexStrength=playing&&!underwater&&ias>24?clamp(max((abs(gload)-1.50)*.75,inCloud?.42:0),0,.68):0
   vortexAcc+=dt
   for(const v of vortices){
    tipTmp.set(v.side*5.53,1.10,-.24).applyQuaternion(craft.quaternion).add(craft.position)
@@ -675,7 +662,6 @@ export function buildAircraft(scene,craft){
   ...elevators,
   ...yokes.map(y=>y.shaft),
   ...wingLights.map(w=>w.strobe),
-  ...wingLights.map(w=>w.cone),
  ]))
 
  return {

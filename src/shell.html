@@ -7,15 +7,16 @@ canvas,section{position:fixed;inset:0;width:100%;height:100%}
 #hud{z-index:3}
 #menu{z-index:5;display:flex;flex-direction:column;justify-content:center;align-items:flex-start;padding:6vw;background:linear-gradient(95deg,#06182dd6 0%,#08203b94 46%,transparent 82%);text-shadow:0 2px 22px #041830aa}
 #bar{z-index:6;transition:opacity .22s}
-#bar.dim{opacity:.36}#bar.dim:hover,#bar.dim:active{opacity:1}
-button{cursor:pointer;color:#f7fbff;font:inherit;background:#0d243c78;backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);border:1px solid #ffffff42;border-radius:28px;padding:11px 17px;transition:background .16s,transform .1s,border-color .16s}
+#bar.dim{opacity:.32}#bar.dim:hover,#bar.dim:active{opacity:1}
+button{cursor:pointer;color:#f7fbff;font:inherit;background:#0d243c78;backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);border:1px solid #ffffff42;border-radius:28px;padding:11px 17px;transition:background .16s,transform .1s,border-color .16s,box-shadow .16s}
 button:hover{background:#163858aa;border-color:#ffffff78}
 button:active,button.on{background:#235680cc;border-color:#8ce8ff}
 button.on{color:#9ff7d2;box-shadow:0 0 14px #45e0a838}
+button.focus{border-color:#7dffbe!important;box-shadow:0 0 0 2px #7dffbeaa,0 6px 20px #04182e99;transform:translateY(-1px)}
 button:disabled{opacity:.65;cursor:wait}
 h1{font:italic 500 clamp(46px,7vw,124px)/.98 Georgia,serif;letter-spacing:-.06em;margin:10px 0 16px}
 small{letter-spacing:.28em;font-weight:700;font-size:10px;color:#b8dcf8}
-p{max-width:385px;line-height:1.6;margin:0 0 16px;color:#e6f1fc}
+p{max-width:395px;line-height:1.6;margin:0 0 16px;color:#e6f1fc}
 #loadWrap{width:min(360px,82vw);margin:0 0 14px}
 #loadTrack{width:100%;height:5px;border-radius:6px;background:#ffffff24;overflow:hidden}
 #loadFill{width:8%;height:100%;border-radius:6px;background:linear-gradient(90deg,#6effb8,#8ce8ff);transition:width .2s ease}
@@ -23,10 +24,11 @@ p{max-width:385px;line-height:1.6;margin:0 0 16px;color:#e6f1fc}
 #saveLocal{padding:4px 11px;font-size:11px;border-radius:14px;background:#11325299}
 #fly{background:linear-gradient(180deg,#fffef8,#e8dec6);color:#0f2d47;padding:14px 30px;font-weight:700;margin-right:8px;border:none;box-shadow:0 6px 24px #04132666}
 #fly:hover:not(:disabled){background:#ffffff;transform:translateY(-1px)}
-#bar,#stats,#route,#tip,#pad,#power,#radarWrap{position:fixed;text-shadow:0 1px 5px #041b33}
+#bar,#stats,#route,#tip,#pad,#power,#radarWrap,#ctrlBar{position:fixed;text-shadow:0 1px 5px #041b33}
 #bar{top:max(15px,env(safe-area-inset-top));right:3%;display:flex;align-items:center;gap:6px}
 #bar button{padding:0;width:40px;height:40px;font-size:16px;display:grid;place-items:center}
 #bar button.hudbtn{width:auto;padding:0 12px;font-size:11px;font-weight:700;letter-spacing:.8px}
+body.mode-pad #bar button,body.mode-kbd #bar button{display:none}
 #fps{height:34px;padding:0 11px;border-radius:18px;background:#081e3488;backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border:1px solid #ffffff30;display:flex;align-items:center;font-variant-numeric:tabular-nums;font-size:11.5px;font-weight:700;letter-spacing:.6px;color:#7dffbe;pointer-events:none}
 #stats{left:3.2%;top:max(18px,env(safe-area-inset-top));font-variant-numeric:tabular-nums;font-size:15px;font-weight:700;padding:9px 14px;border-radius:16px;background:#0a21386b;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid #ffffff2b;line-height:1.45;transition:padding .18s,font-size .18s}
 #stats.min{padding:6px 12px;font-size:13.5px;border-radius:20px;background:#081e3458}
@@ -36,9 +38,11 @@ p{max-width:385px;line-height:1.6;margin:0 0 16px;color:#e6f1fc}
 #stats em{color:#ffb4a0;font-style:normal;letter-spacing:.8px;font-size:12px}
 #route,#tip{left:50%;transform:translateX(-50%);white-space:nowrap;background:#081f3772;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid #ffffff29;border-radius:24px;padding:8px 17px;font-size:12.5px;font-weight:500}
 #route{top:max(19px,env(safe-area-inset-top))}
-#tip{bottom:5%;max-width:92%;white-space:normal;text-align:center;width:max-content}
-#radarWrap{right:3.2%;bottom:max(4.5%,env(safe-area-inset-bottom));width:136px;height:136px;border-radius:50%;box-shadow:0 8px 28px #03122277;pointer-events:none}
+#tip{bottom:calc(max(14px,env(safe-area-inset-bottom)) + 44px);max-width:92%;white-space:normal;text-align:center;width:max-content;z-index:7;pointer-events:none}
+#radarWrap{right:3.2%;bottom:calc(max(14px,env(safe-area-inset-bottom)) + 44px);width:134px;height:134px;border-radius:50%;box-shadow:0 8px 28px #03122277;pointer-events:none}
 #radar{position:static;width:100%;height:100%;border-radius:50%;display:block}
+#touch{transition:opacity .22s ease,transform .22s ease}
+body.mode-pad #touch,body.mode-kbd #touch{opacity:0;pointer-events:none;transform:translateY(26px)}
 #pad,#power{bottom:max(6%,env(safe-area-inset-bottom));background:#0d243c44;backdrop-filter:blur(8px);border:1px solid #ffffff88;border-radius:100px}
 #boost,#flap,#brake{position:fixed;right:calc(6% + 60px);width:66px;height:40px;padding:0;border-radius:22px;font-size:10.5px;font-weight:700;letter-spacing:1px}
 #boost{bottom:calc(max(6%,env(safe-area-inset-bottom)) + 98px)}
@@ -50,12 +54,30 @@ i{position:absolute;left:50%;top:50%;width:42px;height:42px;background:#ffffff96
 #lever{width:38px;height:29px}
 #power b{position:absolute;bottom:4px;left:0;width:100%}
 [hidden]{display:none!important}
-#hint{font-size:12px;margin-top:16px;opacity:.92;max-width:440px;color:#cce2f6}
-#settings{display:flex;gap:7px;flex-wrap:wrap;max-width:500px}
+#hint{font-size:12px;margin-top:14px;opacity:.92;max-width:460px;color:#cce2f6}
+#settings{display:flex;gap:7px;flex-wrap:wrap;max-width:520px}
 #rudder{position:fixed;left:6%;bottom:calc(max(6%,env(safe-area-inset-bottom)) + 132px);display:flex;gap:18px}
 #rudder button{width:50px;height:38px;padding:0}
+
+/* Compact PlayStation Controller & Keyboard Legend Strip */
+#ctrlBar{left:50%;bottom:max(8px,env(safe-area-inset-bottom));transform:translateX(-50%);z-index:8;pointer-events:none;display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:4px 9px;max-width:96vw;padding:5px 13px;border-radius:20px;background:#051526cc;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid #ffffff2b;font-size:10.5px;font-weight:600;color:#d6ebff;letter-spacing:.2px;transition:opacity .25s ease,transform .25s ease}
+body.mode-touch #ctrlBar{opacity:0;transform:translate(-50%,16px)}
+#ctrlBar.cinema{opacity:0}
+#ctrlBar .ci{display:inline-flex;align-items:center;gap:3px;white-space:nowrap}
+#ctrlBar .ps{display:inline-flex;align-items:center;justify-content:center;min-width:17px;height:17px;border-radius:50%;background:#131b27;border:1.3px solid #ffffff45;font-weight:800;font-size:9.5px;line-height:1;box-shadow:0 1px 3px #0009;transition:transform .1s,box-shadow .1s,border-color .1s}
+#ctrlBar .ps svg{width:10px;height:10px;display:block}
+#ctrlBar .ps.x{color:#68b3ff;border-color:#68b3ff99}
+#ctrlBar .ps.o{color:#ff6e6e;border-color:#ff6e6e99}
+#ctrlBar .ps.sq{color:#eb8aff;border-color:#eb8aff99}
+#ctrlBar .ps.tr{color:#4ae8a7;border-color:#4ae8a799}
+#ctrlBar .ps.sh{border-radius:5px;padding:0 4.5px;font-size:8.8px;color:#e4f0ff;background:#1a2739;border-color:#9ac6ff55}
+#ctrlBar .ps.st{background:#1b2a3e;color:#9ad8ff;border-color:#88c8ff77;font-size:8.8px}
+#ctrlBar .ps.dp{border-radius:4px;min-width:15px;height:15px;background:#1a2738;color:#ffd97d;border-color:#ffd97d66;font-size:9.5px}
+#ctrlBar .kb{display:inline-flex;align-items:center;justify-content:center;height:16px;padding:0 4.5px;border-radius:4px;background:#12253a;border:1px solid #9ad4ff55;border-bottom-width:2px;color:#e3f3ff;font-size:9px;font-weight:700;line-height:1;transition:transform .1s,border-color .1s}
+#ctrlBar .act{border-color:#7dffbe!important;box-shadow:0 0 8px #58f5b088;transform:scale(1.1)}
+
 @media(max-width:760px){
- #settings button{padding:9px 12px}#settings{max-width:350px}
+ #settings button{padding:9px 12px}#settings{max-width:360px}
  #stats{font-size:13px;top:max(14px,env(safe-area-inset-top));left:3%;padding:7px 10px;max-width:195px;line-height:1.38}
  #bar{gap:4px;top:max(14px,env(safe-area-inset-top));right:2.5%}
  #bar button{width:34px;height:34px;font-size:14px}
@@ -63,20 +85,23 @@ i{position:absolute;left:50%;top:50%;width:42px;height:42px;background:#ffffff96
  #fps{height:30px;padding:0 8px;font-size:10.5px}
  #radarWrap{top:calc(max(14px,env(safe-area-inset-top)) + 44px);bottom:auto;right:3%;width:92px;height:92px}
  #route{top:auto;bottom:calc(max(6%,env(safe-area-inset-bottom)) + 150px);font-size:11.5px;padding:6px 13px}
- #menu{justify-content:flex-end;padding-bottom:7vh;background:linear-gradient(0deg,#06192fe0,transparent 80%)}
- #hint{margin-bottom:0}#tip{bottom:calc(max(6%,env(safe-area-inset-bottom)) + 190px)}
+ body.mode-pad #route,body.mode-kbd #route{top:max(14px,env(safe-area-inset-top));bottom:auto}
+ #menu{justify-content:flex-end;padding-bottom:8.5vh;background:linear-gradient(0deg,#06192fe0,transparent 80%)}
+ #hint{margin-bottom:0}#tip{bottom:calc(max(6%,env(safe-area-inset-bottom)) + 188px)}
+ body.mode-pad #tip,body.mode-kbd #tip{bottom:calc(max(10px,env(safe-area-inset-bottom)) + 48px)}
+ #ctrlBar{font-size:9.5px;gap:3px 7px;padding:4px 9px}
 }
 @media(max-height:520px){
- #menu{justify-content:center;padding:3.5vw}h1{font-size:44px;margin:4px 0}p{margin-bottom:8px}#hint{margin-top:8px}
+ #menu{justify-content:center;padding:3.5vw;padding-bottom:46px}h1{font-size:44px;margin:4px 0}p{margin-bottom:8px}#hint{margin-top:6px}
  #loadWrap{margin-bottom:8px}
  #route{top:max(12px,env(safe-area-inset-top));bottom:auto}
  #radarWrap{top:calc(max(12px,env(safe-area-inset-top)) + 42px);bottom:auto;right:3%;width:88px;height:88px}
- #tip{bottom:4%;max-width:44%}
+ #tip{bottom:44px;max-width:52%}
 }
 body.turn{position:fixed;top:0;left:100vw;width:100vh;height:100vw;transform-origin:0 0;transform:rotate(90deg)}
 body.turn #menu{justify-content:center;padding:4vh;background:linear-gradient(90deg,#061a36d8,transparent 80%)}
-body.turn #settings{max-width:76vh}body.turn #hint{margin-top:9px}
-body.turn #tip{bottom:4%;max-width:40%}
+body.turn #settings{max-width:76vh}body.turn #hint{margin-top:8px}
+body.turn #tip{bottom:46px;max-width:46%}
 @media(max-height:500px){#settings button{padding:8px 11px}#settings{max-width:85vw}#hint{font-size:11px}}
 </style>
 <canvas id=pfd hidden></canvas>
@@ -97,7 +122,7 @@ body.turn #tip{bottom:4%;max-width:40%}
 <section id=menu>
  <small>01　/　ALPINE PASSAGE</small>
  <h1>CloudyStorm</h1>
- <p id=desc>Climb above the valley. Follow the golden rings or drift wherever the clouds, rain, thunder and alpine snow take you.</p>
+ <p id=desc>Climb above the valley & punch through the cloud sea. Follow the golden rings or explore alpine rivers, villages, rain, thunder and snow.</p>
  <div id=loadWrap>
   <div id=loadTrack><div id=loadFill></div></div>
   <div id=cacheRow><span id=cacheNote>Preparing & caching world locally…</span><button id=saveLocal type=button title="Download standalone offline HTML file">⬇ Save Offline</button></div>
@@ -108,19 +133,20 @@ body.turn #tip{bottom:4%;max-width:40%}
   <button id=light>Day cycle</button>
   <button id=weather>Dynamic</button>
   <button id=assist>Assist: On</button>
-  <button id=quality>Auto</button>
+  <button id=quality>High</button>
   <button id=reset hidden>Restart</button>
  </div>
  <p id=hint></p>
 </section>
 <div id=bar>
  <div id=fps aria-label="Real-time FPS">-- FPS</div>
- <button id=wbtn aria-label="Cycle weather" title="Weather: Dynamic / Clear / Rain / Thunder / Snow">☁</button>
- <button id=daynight aria-label="Day sunset night" title="Time of day">☀</button>
- <button id=sound aria-label="Toggle sound" title="Sound">♪</button>
- <button id=fs aria-label="Fullscreen" title="Fullscreen">⛶</button>
- <button id=camera hidden aria-label="Change camera" title="Camera view (C)">◉</button>
- <button id=clean hidden aria-label="Switch HUD mode" title="HUD mode: Full / Minimal / Vector / Off (H)" class=hudbtn>HUD: Full</button>
- <button id=pause hidden aria-label="Pause" title="Pause">Ⅱ</button>
+ <button id=wbtn aria-label="Cycle weather" title="Weather (M / D-Pad Right)">☁</button>
+ <button id=daynight aria-label="Time of day" title="Time of day (N / D-Pad Up)">☀</button>
+ <button id=sound aria-label="Toggle sound" title="Sound (V / L3)">♪</button>
+ <button id=fs aria-label="Fullscreen" title="Fullscreen (F)">⛶</button>
+ <button id=camera hidden aria-label="Change camera" title="Camera view (C / Triangle)">◉</button>
+ <button id=clean hidden aria-label="Switch HUD mode" title="HUD mode: Full / Minimal / Off (H / D-Pad Down)" class=hudbtn>HUD: Full</button>
+ <button id=pause hidden aria-label="Pause" title="Pause (P / Options)">Ⅱ</button>
 </div>
+<div id=ctrlBar hidden></div>
 <script>/*GAME*/</script></html>

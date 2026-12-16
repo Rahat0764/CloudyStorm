@@ -1,6 +1,6 @@
 // Offline-first Service Worker: caches the entire self-contained game locally in
 // the browser on first visit so subsequent launches load instantly with zero network latency.
-const CACHE='cloudystorm-pwa-v3'
+const CACHE='cloudystorm-pwa-v4'
 const ASSETS=['./','./index.html','./manifest.webmanifest']
 
 self.addEventListener('install',e=>{

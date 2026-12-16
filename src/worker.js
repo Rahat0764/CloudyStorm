@@ -1,13 +1,12 @@
-// Multi-core CPU Web Worker pool (uses navigator.hardwareConcurrency OS threads via
-// self-contained Blob Workers — zero external network requests!).
-// Offloads 8-octave terrain height grids, 96^3 3D cloud voxel ray-transmittance volumes,
-// and live in-flight forest chunk matrix/colour generation off the main UI/WebGL thread!
+// Multi-core CPU Web Worker pool (self-contained Blob Workers — zero external network requests).
+// Offloads 8-octave terrain + continuous river height grids, 96^3 3D cloud voxel volumes,
+// and biome-organized forest chunk matrix/colour generation off the main UI/WebGL thread!
 
 const WORKER_SRC=`
 const {sin,cos,PI,abs,max,min,sqrt,exp,floor,pow,hypot}=Math,tau=PI*2;
 const clamp=(x,a=0,b=1)=>max(a,min(b,x));
 const L=32768;
-let data=null,villages=[];
+let data=null,villages=[],windmills=[];
 
 function n(x,y){
  let a=floor(x),b=floor(y),u=x-a,v=y-b;u=u*u*(3-2*u);v=v*v*(3-2*v);
@@ -16,6 +15,7 @@ function n(x,y){
 }
 function lake(x,z){return hypot((x+350)/1250,(z+3350)/1500);}
 function roadAt(z){return 520+260*sin(z*tau/8192)+90*sin(z*tau/2048);}
+function riverX(z){return -520+380*sin(z*tau/16384+.42)+185*sin(z*tau/4096-.75)+75*sin(z*tau/1024);}
 function height(x,z){
  x-=L*Math.round(x/L);z-=L*Math.round(z/L);
  let u=x/L,v=z/L,river=abs(sin(PI*(u-.030*sin(v*tau*3)-.008*sin(v*tau*9))));
@@ -30,7 +30,22 @@ function height(x,z){
  const pad=clamp(max((abs(x-865)-150)/260,(abs(z+3350)-820)/300));
  const valley=clamp(max((abs(x-865)-420)/1500,(abs(z+2970)-2600)/1400));
  h=min(h,58+max(0,z+2160)*.02+valley*valley*1500);
- return 32+(h-32)*pad*pad*(3-2*pad);
+ h=32+(h-32)*pad*pad*(3-2*pad);
+ const rDist=abs(x-riverX(z));
+ const rHalf=56+16*sin(z*tau/8192+1.1);
+ if(rDist<rHalf*4.2){
+  const bed=-9.5-3.8*n(x/180+17,z/180+29);
+  const bankT=clamp((rDist-rHalf*.64)/(rHalf*2.8),0,1);
+  const sBank=bankT*bankT*(3-2*bankT);
+  const terrace=min(h,18+sBank*26);
+  let tIn=clamp((rDist-rHalf*.48)/(rHalf*.92),0,1);
+  tIn=tIn*tIn*(3-2*tIn);
+  const carved=bed+(terrace-bed)*tIn;
+  const outer=clamp((rDist-rHalf*1.35)/(rHalf*2.85),0,1);
+  const sOuter=outer*outer*(3-2*outer);
+  h=min(h,carved*(1-sOuter)+h*sOuter);
+ }
+ return h;
 }
 
 function hslToRgb(h,s,l,out,off){
@@ -86,6 +101,19 @@ function buildCloud(seedVal){
  return field;
 }
 
+function isBlocked(wx,wz,ty){
+ if(ty<3.4||ty>710)return true;
+ if(abs(wx-865)<145&&abs(wz+3350)<1780)return true;
+ if(abs(wx-roadAt(wz))<32)return true;
+ for(let v=0;v<villages.length;v++){
+  if(hypot(wx-villages[v][0],wz-villages[v][1])<245)return true;
+ }
+ for(let m=0;m<windmills.length;m++){
+  if(hypot(wx-windmills[m][0],wz-windmills[m][1])<115)return true;
+ }
+ return false;
+}
+
 function buildForestChunk(a,b){
  let s=((a*7039+b*11023+131)>>>0)||7;
  const rand=()=>{s=(Math.imul(s,1664525)+1013904223)>>>0;return s/4294967296;};
@@ -94,39 +122,76 @@ function buildForestChunk(a,b){
  const popM=new Float32Array(320*16),popC=new Float32Array(320*3);
  const trkM=new Float32Array(1560*16);
  let pc=0,lc=0,qc=0,tc=0;
- for(let j=0;j<34;j++){
+
+ const placeTree=(tx,ty,tz,size,preferKind)=>{
+  if(tc>=1560)return;
+  const yaw=rand()*tau;
+  const kind=preferKind>=0?preferKind:rand();
+  if(kind<.40+ty/1450&&preferKind!==1&&preferKind!==2){
+   if(pc>=620)return;
+   writeMatY(trkM,tc++,tx,ty+size*.12,tz,size*.085,size*.26,size*.085,yaw);
+   writeMatY(pineM,pc,tx,ty+size*.45,tz,size*.33,size*.60,size*.33,yaw);
+   hslToRgb(.36+(rand()-.5)*.06,.48+rand()*.14,.23+rand()*.10,pineC,pc*3);
+   pc++;
+  }else if(preferKind===2||(preferKind<0&&kind>.85)){
+   if(qc>=320)return;
+   writeMatY(trkM,tc++,tx,ty+size*.15,tz,size*.085,size*.32,size*.085,yaw);
+   writeMatY(popM,qc,tx,ty+size*.78,tz,size*.36,size*.68,size*.36,yaw);
+   hslToRgb(.25+(rand()-.5)*.05,.56+rand()*.14,.33+rand()*.10,popC,qc*3);
+   qc++;
+  }else{
+   if(lc>=620)return;
+   writeMatY(trkM,tc++,tx,ty+size*.17,tz,size*.11,size*.36,size*.11,yaw);
+   writeMatY(leafM,lc,tx,ty+size*.68,tz,size*.43,size*.45,size*.43,yaw);
+   if(rand()<.065)hslToRgb(.05+rand()*.08,.74,.48+rand()*.10,leafC,lc*3);
+   else hslToRgb(.27+(rand()-.5)*.08,.56+rand()*.16,.31+rand()*.13,leafC,lc*3);
+   lc++;
+  }
+ };
+
+ // 1. Organized Riparian Gallery Trees along Winding Riverbanks + Tree-lined Highway Avenues
+ for(let step=25;step<1000;step+=48){
+  const tz=b*1000+step+(rand()-.5)*16;
+  const wz=tz-L*Math.round(tz/L);
+  // Riverbank gallery groves (poplars & lush oaks)
+  const rx=riverX(wz);
+  for(const side of [-1,1]){
+   const wx=rx+side*(74+rand()*68);
+   const chunkA=floor((wx+L*Math.round((a*1000-wx)/L))/1000);
+   const tx=a*1000+((wx%1000)+1000)%1000;
+   if(abs((tx-L*Math.round(tx/L))-wx)<2){
+    const ty=height(tx,tz);
+    if(!isBlocked(wx,wz,ty)&&ty<34){
+     placeTree(tx,ty,tz,13+rand()*11,rand()<.42?2:1);
+    }
+   }
+  }
+  // Picturesque roadside poplar avenues
+  const rdx=roadAt(wz);
+  for(const side of [-1,1]){
+   const wx=rdx+side*(37+rand()*10);
+   const tx=a*1000+((wx%1000)+1000)%1000;
+   if(abs((tx-L*Math.round(tx/L))-wx)<2){
+    const ty=height(tx,tz);
+    if(!isBlocked(wx,wz,ty)&&ty<140&&rand()<.65){
+     placeTree(tx,ty,tz,13+rand()*8,rand()<.68?2:1);
+    }
+   }
+  }
+ }
+
+ // 2. Natural Clustered Woodland Groves & Alpine Conifer Slopes
+ for(let j=0;j<32;j++){
   const X=(a+rand())*1000,Z=(b+rand())*1000,h=height(X,Z);
-  if(h<16||h>680)continue;
-  for(let k=0;k<46;k++){
-   const tx=X+(rand()+rand()-1)*150,tz=Z+(rand()+rand()-1)*150,ty=height(tx,tz),size=12+rand()*13;
+  if(h<6||h>685)continue;
+  const groveR=95+rand()*85;
+  for(let k=0;k<42;k++){
+   const tx=X+(rand()+rand()-1)*groveR,tz=Z+(rand()+rand()-1)*groveR,ty=height(tx,tz),size=12+rand()*13;
    const wx=tx-L*Math.round(tx/L),wz=tz-L*Math.round(tz/L);
-   if((abs(wx-865)<120&&abs(wz+3350)<1750)||ty<14||ty>720||abs(wx-roadAt(wz))<30)continue;
-   let nearVil=false;
-   for(let v=0;v<villages.length;v++){
-    if(hypot(wx-villages[v][0],wz-villages[v][1])<265){nearVil=true;break;}
-   }
-   if(nearVil)continue;
-   const kind=rand(),yaw=rand()*tau;
-   if(kind<.42+ty/1600){
-    if(pc>=620||tc>=1560)continue;
-    writeMatY(trkM,tc++,tx,ty+size*.12,tz,size*.085,size*.26,size*.085,yaw);
-    writeMatY(pineM,pc,tx,ty+size*.45,tz,size*.33,size*.60,size*.33,yaw);
-    hslToRgb(.36+(rand()-.5)*.06,.48+rand()*.14,.24+rand()*.10,pineC,pc*3);
-    pc++;
-   }else if(kind<.86){
-    if(lc>=620||tc>=1560)continue;
-    writeMatY(trkM,tc++,tx,ty+size*.17,tz,size*.11,size*.36,size*.11,yaw);
-    writeMatY(leafM,lc,tx,ty+size*.68,tz,size*.43,size*.45,size*.43,yaw);
-    if(rand()<.05)hslToRgb(.04+rand()*.09,.72,.48+rand()*.10,leafC,lc*3);
-    else hslToRgb(.26+(rand()-.5)*.09,.55+rand()*.16,.31+rand()*.13,leafC,lc*3);
-    lc++;
-   }else{
-    if(qc>=320||tc>=1560)continue;
-    writeMatY(trkM,tc++,tx,ty+size*.15,tz,size*.085,size*.32,size*.085,yaw);
-    writeMatY(popM,qc,tx,ty+size*.78,tz,size*.36,size*.68,size*.36,yaw);
-    hslToRgb(.24+(rand()-.5)*.05,.56+rand()*.14,.33+rand()*.10,popC,qc*3);
-    qc++;
-   }
+   if(isBlocked(wx,wz,ty))continue;
+   // Avoid steep sheer rock faces so trees sit naturally on soil terraces
+   if(abs(height(tx+10,tz)-ty)>11||abs(height(tx,tz+10)-ty)>11)continue;
+   placeTree(tx,ty,tz,size,-1);
   }
  }
  return {
@@ -140,7 +205,7 @@ function buildForestChunk(a,b){
 
 self.onmessage=e=>{
  const m=e.data;
- if(m.cmd==='init'){data=m.data;villages=m.villages;return;}
+ if(m.cmd==='init'){data=m.data;villages=m.villages||[];windmills=m.windmills||[];return;}
  if(m.cmd==='terrain'){
   const xz=m.xz,count=xz.length>>1,out=new Float32Array(count);
   for(let i=0;i<count;i++)out[i]=height(xz[i*2],xz[i*2+1]);
@@ -158,7 +223,7 @@ self.onmessage=e=>{
 };
 `
 
-export function createWorkerPool(noiseData,villages){
+export function createWorkerPool(noiseData,villages,windmills=[]){
  const hw=typeof navigator!=='undefined'?(navigator.hardwareConcurrency||4):2
  const threads=Math.max(1,Math.min(4,hw-1||2))
  const workers=[]
@@ -168,6 +233,11 @@ export function createWorkerPool(noiseData,villages){
  if(typeof Worker!=='undefined'&&typeof Blob!=='undefined'&&typeof URL!=='undefined'){
   try{
    const url=URL.createObjectURL(new Blob([WORKER_SRC],{type:'text/javascript'}))
+   const failAll=()=>{
+    while(workers.length){try{workers.pop().terminate()}catch{}}
+    for(const [,cb] of pending)cb({})
+    pending.clear()
+   }
    for(let i=0;i<threads;i++){
     const w=new Worker(url)
     w.onmessage=e=>{
@@ -175,7 +245,9 @@ export function createWorkerPool(noiseData,villages){
      const cb=pending.get(id)
      if(cb){pending.delete(id);cb(payload)}
     }
-    w.postMessage({cmd:'init',data:noiseData,villages})
+    w.onerror=e=>{e?.preventDefault?.();failAll()}
+    w.onmessageerror=()=>failAll()
+    w.postMessage({cmd:'init',data:noiseData,villages,windmills})
     workers.push(w)
    }
   }catch{}
