@@ -509,17 +509,17 @@ export function createPost(renderer,{mobile=false}={}){
 
   // 6. Compute Solar (day/dusk) or Lunar (night) screen position for atmospheric shafts
   let godRay=0
-  const activeDir=night>.68&&moonDir?moonDir:sunDir
+  const activeDir=night>.55&&moonDir?moonDir:sunDir
   if(activeDir&&!underwater){
    camera.getWorldDirection(camDir)
    const dotL=camDir.dot(activeDir)
-   const facing=clamp((dotL-.18)/.82,0,1)
+   const facing=clamp((dotL-.14)/.86,0,1)
    const aboveHor=clamp((activeDir.y+.05)/.26,0,1)
    if(facing>.001&&aboveHor>.001){
     lightWorld.copy(camera.position).addScaledVector(activeDir,1000).project(camera)
     if(isFinite(lightWorld.x)&&isFinite(lightWorld.y)){
      compMat.uniforms.uSunUv.value.set(clamp(lightWorld.x*.5+.5,-1,2),clamp(lightWorld.y*.5+.5,-1,2))
-     godRay=night>.68?facing*aboveHor*.28:facing*aboveHor*(.52+.65*dusk)*(1-night*.75)
+     godRay=night>.55?facing*aboveHor*.48:facing*aboveHor*(.52+.65*dusk)*(1-night*.75)
     }
    }
   }
@@ -529,7 +529,7 @@ export function createPost(renderer,{mobile=false}={}){
   compMat.uniforms.tScene.value=rtScene.texture
   compMat.uniforms.tDepth.value=depthTex||dummyDepth
   compMat.uniforms.uGodRay.value=godRay
-  if(night>.68)compMat.uniforms.uSunCol.value.set(.74,.84,1.05)
+  if(night>.55)compMat.uniforms.uSunCol.value.set(.90,.96,1.15)
   else if(sunCol)compMat.uniforms.uSunCol.value.set(sunCol.r,sunCol.g,sunCol.b)
   compMat.uniforms.uBloom.value=.25+.11*dusk+.12*night
   compMat.uniforms.uSpeed.value=clamp((speed-68)/42,0,1)

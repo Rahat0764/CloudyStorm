@@ -271,7 +271,7 @@ export function swaying(material,time,strength,foliageLighting=false){
   if(foliageLighting){
    sh.uniforms.surfWeather=surfaceWeatherUniform
    sh.fragmentShader=`varying vec3 vLeafWorld;
-uniform vec3 sunDir,sunCol,hor;
+uniform vec3 sunDir,moonDir,sunCol,hor;
 uniform vec2 surfWeather;
 uniform float dusk,night;\n`+sh.fragmentShader
    .replace('#include <color_fragment>',`#include <color_fragment>
@@ -287,8 +287,10 @@ uniform float dusk,night;\n`+sh.fragmentShader
    .replace('#include <opaque_fragment>',`
   vec3 viewRay=normalize(vLeafWorld-cameraPosition+vec3(1e-5));
   float backlit=pow(max(1e-4,dot(viewRay,sunDir)),3.2)*smoothstep(-.05,.18,sunDir.y);
+  float moonBacklit=pow(max(1e-4,dot(viewRay,moonDir)),3.0)*night;
   float outerCrown=smoothstep(.55,1.25,dot(diffuseColor.rgb,vec3(.33)));
   outgoingLight+=diffuseColor.rgb*sunCol*vec3(.85,1.05,.42)*backlit*outerCrown*(.62+.45*dusk)*(1.-night)*(1.-surfWeather.x*.5);
+  outgoingLight+=(diffuseColor.rgb*.45+vec3(.18,.26,.40))*outerCrown*(.10+.32*moonBacklit)*night;
   #include <opaque_fragment>`)
   }
  }

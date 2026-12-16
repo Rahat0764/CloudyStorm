@@ -172,10 +172,12 @@ void main(){
  float tower=.07+.23*smoothstep(.41,.72,fb(ring*1.7+9.));
  float puff=smoothstep(.0,.045,body-.36-h/tower*.34)*smoothstep(-.01,.035,h);
  float shade=smoothstep(.32,.70,fb(cq*3.4-vec2(.0,.22))+h*.9);
+ float mDotSky=max(0.,dot(d,moonDir));
  vec3 cloudCol=mix(hor*.84+zen*.12,mix(vec3(1.04),sunCol,.48)*1.06,shade);
  cloudCol+=sunCol*spow(s,7.)*.28*sunUp*(1.-shade*.5);
- cloudCol=mix(cloudCol,hor*1.22,night*.86);
- float horCloudMask=puff*.92*(1.-smoothstep(.15,.55,alt));
+ vec3 nightHorCloud=hor*1.28+vec3(.42,.52,.72)*(shade*.38+spow(mDotSky,5.)*.46);
+ cloudCol=mix(cloudCol,nightHorCloud,night*.86);
+ float horCloudMask=puff*.90*(1.-smoothstep(.15,.55,alt));
 
  // Twinkling magnitude-varied starfield & Milky Way band (also gleams subtly at high altitude!)
  float starVis=max(night,alt*.42)*smoothstep(.03,.30,ah)*(1.-horCloudMask)*(1.-overcast*.85);
@@ -190,54 +192,58 @@ void main(){
   c+=vec3(.22,.31,.52)*milky*.17*night*starVis;
  }
 
- // Realistic Orthonormal 3D Cratered Moon with Maria Basins, Rayed Impact Craters, Spherical Terminator & Earthshine!
+ // Radiant White Jochna 3D Moon: Crisp White Highlands, Silver-Grey Maria Basins, Rayed Tycho Crater & Luminous Corona!
  vec3 mRef=abs(moonDir.y)>.94?vec3(1.,0.,0.):vec3(0.,1.,0.);
  vec3 mr=normalize(cross(mRef,moonDir));
  vec3 mu=cross(moonDir,mr);
  vec2 mPlane=vec2(dot(d-moonDir,mr),dot(d-moonDir,mu));
- float mRad=length(mPlane)/.034;
- float moonVis=smoothstep(-.06,.04,moonDir.y)*(1.-overcast*.82);
- // Silvery atmospheric lunar corona & subtle 22-degree ice halo at night
- c+=vec3(.20,.26,.38)*(exp(-mRad*1.35)*.85+exp(-abs(mRad-6.2)*1.6)*.045)*night*moonVis;
+ float mRad=length(mPlane)/.042;
+ float moonVis=smoothstep(-.04,.05,moonDir.y)*(1.-overcast*.76);
+ // Wide atmospheric Jochna moonlight scatter + pearl-white inner lunar corona & subtle 22-deg ice halo
+ c+=vec3(.22,.33,.56)*(spow(mDotSky,3.5)*.34+spow(mDotSky,14.)*.44)*night*moonVis;
+ c+=vec3(.86,.93,1.12)*(exp(-max(0.,mRad-.92)*3.8)*.72+exp(-mRad*1.12)*.34+exp(-abs(mRad-5.6)*1.5)*.05)*(.22+.96*night)*moonVis;
+ // Keep horizon cumulus parted cleanly around the radiant Moon disc
+ horCloudMask*=1.-smoothstep(2.5,.95,mRad)*moonVis;
  if(mRad<1.&&moonVis>.01){
-  vec2 muv=mPlane/.034;
+  vec2 muv=mPlane/.042;
   float mz=sqrt(max(0.,1.-dot(muv,muv)));
-  vec3 mLocal=vec3(muv.x,muv.y,mz);
 
-  // Dark basaltic Lunar Maria (Mare Imbrium, Serenitatis, Tranquillitatis, Procellarum) vs bright Highlands
+  // Dark silver-grey Lunar Maria (Mare Imbrium, Serenitatis, Tranquillitatis, Procellarum) vs Alabaster-White Highlands
   vec2 warpUv=muv*2.1+vec2(fb(muv*3.4+4.2)*.38,fb(muv*3.4+11.7)*.38);
   float mariaNoise=fb(warpUv*1.8+vec2(.4,-.3));
-  float mariaBasins=smoothstep(.44,.64,mariaNoise)*smoothstep(-.75,.55,muv.y+.25*muv.x);
+  float mariaBasins=smoothstep(.43,.63,mariaNoise)*smoothstep(-.78,.58,muv.y+.24*muv.x);
   float highlands=fb(muv*7.5+19.3)*.5+fb(muv*19.5+3.1)*.5;
 
-  // Rayed southern Tycho-style crater + multi-tier cellular impact craters
+  // Bright rayed southern Tycho crater + multi-tier cellular impact craters
   vec2 tychoVec=muv-vec2(-.14,-.44);
   float tychoD=length(tychoVec);
   float tychoAng=atan(tychoVec.y,tychoVec.x+1e-6);
-  float ejectaRays=exp(-tychoD*3.2)*smoothstep(.52,.88,noise2(vec2(tychoAng*9.5,tychoD*2.5)))*smoothstep(.04,.11,tychoD);
-  float tychoRim=exp(-spow(abs(tychoD-.065)/.018,2.))*.45-exp(-spow(tychoD/.052,2.))*.28;
+  float ejectaRays=exp(-tychoD*3.0)*smoothstep(.48,.86,noise2(vec2(tychoAng*9.5,tychoD*2.5)))*smoothstep(.035,.10,tychoD);
+  float tychoRim=exp(-spow(abs(tychoD-.065)/.018,2.))*.48-exp(-spow(tychoD/.052,2.))*.26;
 
-  // Fine impact crater micro-relief for 3D normal perturbation along terminator
+  // Fine impact crater micro-relief across lunar surface
   float cGrid1=noise2(muv*26.+7.1),cGrid2=noise2(muv*58.+13.4);
-  float craterRelief=tychoRim+(smoothstep(.68,.86,cGrid1)-.5)*.22+(smoothstep(.72,.90,cGrid2)-.5)*.12;
-  float eps=.025;
+  float craterRelief=tychoRim+(smoothstep(.66,.86,cGrid1)-.5)*.24+(smoothstep(.70,.90,cGrid2)-.5)*.14;
+  float eps=.024;
   float crX=noise2((muv+vec2(eps,0.))*26.+7.1)-cGrid1;
   float crY=noise2((muv+vec2(0.,eps))*26.+7.1)-cGrid1;
 
-  vec3 mNorm=normalize((muv.x-crX*1.6)*mr+(muv.y-crY*1.6)*mu+mz*moonDir);
+  vec3 mNorm=normalize((muv.x-crX*1.55)*mr+(muv.y-crY*1.55)*mu+mz*moonDir);
   float ndl=dot(mNorm,moonSunDir);
-  // Lommel-Seeliger retroreflective lunar regolith curve + soft cool Earthshine on dark crescent
-  float lit=smoothstep(-.05,.10,ndl)*(.28+.78*spow(max(ndl,0.),.58)/(mz+.38));
-  vec3 regolith=mix(vec3(1.06,1.02,.95),vec3(.48,.50,.56),mariaBasins*.76);
-  regolith*=.86+.24*highlands+craterRelief*.35+ejectaRays*.34;
-  vec3 earthshine=vec3(.13,.19,.30)*(.055+.05*night)*(1.-smoothstep(-.08,.12,ndl));
-  vec3 lunarCol=regolith*lit*(.55+1.35*night)+earthshine;
-  // Crisp anti-aliased lunar limb occluding stars behind the dark side too!
+  // Nearly-full (~96%) radiant Purnima/Jochna phase with 3D spherical limb & crater micro-shading
+  float lit=smoothstep(-.14,.08,ndl)*(.54+.52*spow(max(ndl,0.),.46))*(.88+.16*mz);
+  // Calibrated HDR white + silver-grey albedo so ACES tonemapping preserves crisp crater & maria contrast on a glowing white Moon!
+  vec3 highlandWhite=vec3(1.54,1.58,1.66);
+  vec3 mariaSilver=vec3(.96,1.03,1.16);
+  vec3 regolith=mix(highlandWhite,mariaSilver,mariaBasins*.84);
+  regolith*=.90+.18*highlands+craterRelief*.26+ejectaRays*.28;
+  vec3 earthshine=vec3(.34,.44,.64)*(.12+.10*night)*(1.-smoothstep(-.10,.12,ndl));
+  vec3 lunarCol=regolith*lit*(.52+1.05*night)+earthshine;
   float limbEdge=(1.-smoothstep(.955,1.,mRad))*moonVis;
-  c=mix(c,max(c*.18,lunarCol),limbEdge*(.32+.68*night));
+  c=mix(c,max(c*.22,lunarCol),limbEdge*(.36+.64*night));
  }
 
- // Blend horizon cumulus in front of sun, stars & moon!
+ // Blend horizon cumulus
  c=mix(c,cloudCol,horCloudMask);
 
  // Dynamic rain/storm overcast mood & electric sheet-lightning sky illumination
@@ -265,7 +271,7 @@ const envSkyMat=new T.ShaderMaterial({
  vertexShader:`precision highp float;varying vec3 vDir;void main(){vDir=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
  fragmentShader:`
   precision highp float;
-  uniform float dusk,night;uniform vec3 sunDir,zen,hor,sunCol;varying vec3 vDir;
+  uniform float dusk,night;uniform vec3 sunDir,moonDir,zen,hor,sunCol;varying vec3 vDir;
   float spow(float x,float y){return pow(max(x,1e-5),y);}
   void main(){
    vec3 d=normalize(vDir+vec3(1e-5));
@@ -274,8 +280,13 @@ const envSkyMat=new T.ShaderMaterial({
    float s=max(0.,dot(sunDir,d));
    float up=smoothstep(-.12,.04,sunDir.y);
    skyC+=sunCol*(.22*spow(s,5.)+.85*spow(s,42.))*up;
+   // Silvery-white Jochna Moon specular lobe in PMREM cubemap so aircraft wings, paint & chrome gleam in moonlight!
+   float m=max(0.,dot(moonDir,d));
+   skyC+=vec3(1.38,1.48,1.72)*(.26*spow(m,5.)+1.18*spow(m,30.))*night;
    skyC+=dusk*vec3(1.,.42,.16)*.35*exp(-abs(h)*8.);
-   vec3 grdC=mix(vec3(.16,.24,.15),hor*.55,.45)*(1.-night*.78);
+   vec3 dayGrd=mix(vec3(.16,.24,.15),hor*.55,.45);
+   vec3 nightGrd=vec3(.11,.18,.31)+hor*.32;
+   vec3 grdC=mix(dayGrd,nightGrd,night);
    vec3 c=clamp(mix(grdC,skyC,smoothstep(-.14,.06,h)),vec3(0.),vec3(8.));
    gl_FragColor=vec4(spow(c.r,2.2),spow(c.g,2.2),spow(c.b,2.2),1.);
   }`,
@@ -445,13 +456,15 @@ terrain.onBeforeCompile=sh=>{
   if(cameraPosition.y>=0.){
    vec3 viewDir=normalize(p-cameraPosition+vec3(1e-5));
    float sunAlign=max(0.,dot(viewDir,sunDir));
-   float valleyPool=exp(-max(p.y,0.)/185.)*(1.-exp(-min(25.,dist*.00014)))*(.28+.48*dusk+.36*overcast+.24*(1.-night));
+   float moonAlign=max(0.,dot(viewDir,moonDir));
+   float valleyPool=exp(-max(p.y,0.)/185.)*(1.-exp(-min(25.,dist*.00014)))*(.28+.48*dusk+.36*overcast+.24*(1.-night)+.22*night);
    float airScatter=1.-exp(-min(25.,dist*(.000035+.000034*overcast)*exp(-max(cameraPosition.y,0.)/7500.)));
    float mistAmt=clamp(valleyPool*.52+airScatter*.70,0.,.88);
-   vec3 mistBase=mix(mix(hor,zen*.65+hor*.45,.22),vec3(.30,.36,.44)*(1.-night*.78),overcast*.65);
+   vec3 mistBase=mix(mix(hor,zen*.65+hor*.45,.22),vec3(.30,.36,.44)*(1.-night*.72),overcast*.65);
    vec3 mistLin=spow3(max(mistBase,vec3(0.)),2.2);
    vec3 sunLin=spow3(max(sunCol,vec3(0.)),2.2);
    mistLin+=sunLin*spow(sunAlign,6.)*(.35+.55*dusk)*smoothstep(-.08,.08,sunDir.y)*(1.-overcast*.75);
+   mistLin+=vec3(.44,.58,.88)*spow(moonAlign,5.)*.36*night*(1.-overcast*.72);
    gl_FragColor.rgb=mix(gl_FragColor.rgb,mistLin,mistAmt);
   }
   #include <tonemapping_fragment>
@@ -515,18 +528,18 @@ void main(){
  skyRefl+=dusk*vec3(1.,.45,.18)*.28*exp(-abs(reflDir.y)*7.);
  skyRefl=mix(skyRefl,vec3(.26,.32,.40)*(1.-night*.75),overcast*.62);
 
- // Dual-lobe Solar & Lunar water glitter path
- vec3 lightD=night>.58?moonDir:sunDir;
+ // Dual-lobe Solar & Radiant Jochna Lunar water glitter path
+ vec3 lightD=night>.52?moonDir:sunDir;
  vec3 hv=normalize(v+lightD+vec3(0.,1e-4,0.));
  float ndh=max(dot(normal,hv),0.);
- float spec=(spow(ndh,420.)*4.4+spow(ndh,46.)*.34)*(1.-overcast*.72);
- vec3 specCol=night>.58?vec3(.62,.76,1.05)*.68:sunCol*smoothstep(-.06,.05,sunDir.y);
+ float spec=(spow(ndh,360.)*4.8+spow(ndh,42.)*.42)*(1.-overcast*.70);
+ vec3 specCol=night>.52?vec3(.96,1.02,1.18)*1.16:sunCol*smoothstep(-.06,.05,sunDir.y);
 
  // Crystal emerald-aqua shallows -> deep alpine sapphire basin
  vec3 shallowCol=mix(vec3(.13,.66,.63),vec3(.16,.62,.68),riverMask);
  vec3 deepCol=vec3(.02,.20,.42);
  vec3 bodyCol=mix(shallowCol,deepCol,smoothstep(.08,.85,deepD)+.08*w1);
- bodyCol*=(1.-night*.74)*(1.-overcast*.28);
+ bodyCol*=(1.-night*.56)*(1.-overcast*.28);
 
  vec3 c=mix(bodyCol,skyRefl,clamp(fres*.86,0.,.90));
 
@@ -600,7 +613,7 @@ uniform sampler3D vapor;
 uniform sampler2D grain,tSceneDepth;
 uniform vec2 uInvCloudSize,uFullTexel,uCamNearFar;
 uniform float seconds,fade,dusk,night,steps,overcast,lightning,flashBoost,uUseDepth;
-uniform vec3 hor,sunCol;
+uniform vec3 hor,sunCol,moonDir;
 varying vec3 localPos,eye;
 varying float vBackViewZ;
 float warp(vec2 p){return texture2D(grain,p).r-.5;}
@@ -647,10 +660,11 @@ void main(){
  float stride=max(.0002,lengthIn/effSteps);
  vec3 p=eye+.5+dir*(start+stride*(.25+.5*fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711,.00584))))));
  vec4 acc=vec4(0.);
- vec3 cold=mix(mix(vec3(.46,.58,.75),vec3(.38,.28,.48),dusk),vec3(.08,.12,.23),night);
- cold=mix(cold,vec3(.22,.27,.36)*(1.-night*.70),overcast*.70);
- vec3 warm=mix(mix(vec3(1.12),sunCol,.52),vec3(.26,.34,.52),night);
- warm=mix(warm,vec3(.56,.62,.72)*(1.-night*.72),overcast*.58);
+ float moonScatter=spow(max(0.,dot(dir,moonDir)),5.)*night*(1.-overcast*.7);
+ vec3 cold=mix(mix(vec3(.46,.58,.75),vec3(.38,.28,.48),dusk),vec3(.16,.24,.40),night);
+ cold=mix(cold,vec3(.22,.27,.36)*(1.-night*.58),overcast*.70);
+ vec3 warm=mix(mix(vec3(1.12),sunCol,.52),vec3(.52,.63,.86)+vec3(.48,.54,.68)*moonScatter,night);
+ warm=mix(warm,vec3(.56,.62,.72)*(1.-night*.60),overcast*.58);
  vec3 boltGlow=vec3(.75,.90,1.45)*flashBoost;
  for(int i=0;i<64;i++){
   if(float(i)>=effSteps||acc.a>.935)break;
@@ -728,22 +742,25 @@ void main(){
 
  vec3 dayTop=mix(vec3(.68,.77,.90),mix(vec3(1.10,1.08,1.04),sunCol*1.08,.35),sunShade*.75+billowTop*.25);
  dayTop=mix(dayTop,vec3(1.06,.58,.36),dusk*.68);
- vec3 nightTop=mix(vec3(.07,.11,.20),vec3(.24,.32,.48),sunShade*.7+billowTop*.3);
+ float mDeck=spow(max(0.,dot(viewRay,moonDir)),5.);
+ vec3 nightTop=mix(vec3(.15,.23,.39),vec3(.56,.67,.88)+vec3(.32,.38,.48)*mDeck,sunShade*.7+billowTop*.3);
  vec3 topCol=mix(dayTop,nightTop,night);
 
- vec3 underCol=mix(vec3(.42,.50,.64),vec3(.38,.30,.46),dusk)*(1.-night*.80);
- underCol=mix(underCol,vec3(.21,.26,.34)*(1.-night*.75),overcast*.65);
+ vec3 underCol=mix(vec3(.42,.50,.64),vec3(.38,.30,.46),dusk)*(1.-night*.64);
+ underCol=mix(underCol,vec3(.21,.26,.34)*(1.-night*.62),overcast*.65);
 
  vec3 c=fromAbove?topCol:underCol*(.74+.36*sunShade);
  float silverRim=cover*(1.-cover)*4.;
- c+=mix(vec3(1.,.92,.76),vec3(.45,.58,.85),night)*silverRim*.22;
+ c+=mix(vec3(1.,.92,.76),vec3(.68,.78,1.02),night)*silverRim*.25;
  if(lightning>.01){
   float lDist=distance(p.xz,lightningPos.xz);
   c+=vec3(.70,.86,1.38)*lightning*exp(-min(25.,lDist*.00035))*.95;
  }
  float dist=distance(cameraPosition,p);
- c=mix(c,hor,1.-exp(-min(25.,dist*.000038)));
- float alpha=clamp(cover*visWeight*fade*(1.-exp(-min(25.,(60000.-dist)*.00012))),0.,.96);
+ c=mix(c,hor,1.-exp(-min(25.,dist*.000042)));
+ // Grazing-angle horizon dissolve removes any flat horizontal plane line across volumetric 3D clouds!
+ float horizonDissolve=smoothstep(.008,.092,abs(viewRay.y))*exp(-min(25.,dist*.000046));
+ float alpha=clamp(cover*visWeight*fade*horizonDissolve*(1.-exp(-min(25.,(60000.-dist)*.00012))),0.,.94);
  gl_FragColor=vec4(spow3(min(max(c,vec3(0.)),vec3(14.)),2.2),alpha);
  #include <tonemapping_fragment>
  #include <colorspace_fragment>
@@ -879,7 +896,7 @@ function buildForestSync(slot,a,b){
 
 let lastGrowCx=1e9,lastGrowCz=1e9,lastGrowShadow=-1,pendingForest=0
 function grow(x,z,aglNow=0,immediate=false){
- const cx=floor(x/1000),cz=floor(z/1000),shFlag=aglNow<520?1:0
+ const cx=floor(x/1000),cz=floor(z/1000),shFlag=aglNow<390?1:0
  if(!immediate&&pendingForest===0&&cx===lastGrowCx&&cz===lastGrowCz&&shFlag===lastGrowShadow)return
  let built=0,allSynced=true
  for(let a=cx-2;a<=cx+2;a++)for(let b=cz-2;b<=cz+2;b++){
@@ -904,10 +921,10 @@ function grow(x,z,aglNow=0,immediate=false){
   }
   if(slot.a>1e8){allSynced=false;continue}
   const dx=(slot.a+.5)*1000-x,dz=(slot.b+.5)*1000-z
-  const inShadowBox=shFlag===1&&abs(dx)<860&&abs(dz)<860
-  const isNear=dx*dx+dz*dz<1800*1800
+  const inShadowBox=shFlag===1&&abs(dx)<620&&abs(dz)<620
+  const isNear=dx*dx+dz*dz<1380*1380
   slot.pineMesh.castShadow=slot.leafMesh.castShadow=slot.poplarMesh.castShadow=inShadowBox
-  slot.trunkMesh.castShadow=inShadowBox&&abs(dx)<640&&abs(dz)<640
+  slot.trunkMesh.castShadow=inShadowBox&&abs(dx)<520&&abs(dz)<520
   slot.pineMesh.geometry=isNear?pineGeo:pineFarGeo
   slot.leafMesh.geometry=isNear?leafGeo:leafFarGeo
   slot.poplarMesh.geometry=isNear?poplarGeo:poplarFarGeo
@@ -1161,11 +1178,13 @@ const cycleTime=()=>{
  if(typeof TIMES[timeMode].hour==='number')hour=TIMES[timeMode].hour
  $('light').textContent=TIMES[timeMode].name
  message('Time  ·  '+TIMES[timeMode].name,1.8)
+ lastEnvHour=-99
  wakeCtrlBar()
 }
 $('light').onclick=$('daynight').onclick=cycleTime
 
-const moonLightCol=new T.Color(0xaec8f8),whiteCol=new T.Color(0xffffff)
+const moonLightCol=new T.Color(0xe6f0ff),whiteCol=new T.Color(0xffffff)
+const dayGrdCol=new T.Color(0x3b563c),nightGrdCol=new T.Color(0x233958)
 const winWarmCol=new T.Color(0xffd27a),lampWarmCol=new T.Color(0xffe094)
 function updateSky(dt,aglNow=0){
  const m=TIMES[timeMode]
@@ -1176,12 +1195,13 @@ function updateSky(dt,aglNow=0){
  const aboveCloud=clamp((cam.position.y-1240)/480,0,1)
  const effOv=ov*(1-aboveCloud*.82)
  sun.color.copy(daylight.moonlit?moonLightCol:skyUniforms.sunCol.value)
- sun.intensity=daylight.sunIntensity*(1-effOv*.62)+fl*2.4
- hemi.intensity=daylight.hemiIntensity*(1-effOv*.25)+fl*1.1
- hemi.color.copy(skyUniforms.zen.value).lerp(whiteCol,.25)
+ sun.intensity=daylight.sunIntensity*(1-effOv*.58)+fl*2.4
+ hemi.intensity=daylight.hemiIntensity*(1-effOv*.24)+fl*1.1
+ hemi.color.copy(skyUniforms.zen.value).lerp(whiteCol,.25+daylight.night*.22)
+ hemi.groundColor.copy(dayGrdCol).lerp(nightGrdCol,daylight.night)
  r.toneMappingExposure=daylight.exposure*(1-effOv*.06)
- // Skip the entire 2048²/3072² shadow map pass when >640m AGL (planeShadow & cloud shadows handle high altitude!)
- sun.castShadow=sun.intensity>.14&&aglNow<640
+ // Skip the entire 2048²/3072² shadow map pass when >560m AGL (planeShadow & cloud shadows handle high altitude!)
+ sun.castShadow=sun.intensity>.14&&aglNow<560
  const lampGlow=clamp(daylight.night+skyUniforms.dusk.value*.65+ov*.42)
  windowMat.color.setHex(0x36434e).lerp(winWarmCol,lampGlow)
  if(lampBulbMat)lampBulbMat.color.setHex(0x55606a).lerp(lampWarmCol,lampGlow)
@@ -1284,76 +1304,91 @@ const PS_SVG={
 }
 
 function renderCtrlBar(){
- const bar=$('ctrlBar')
- if(inputMode==='touch'){bar.hidden=true;return}
- bar.hidden=false
- if(inputMode==='pad'){
-  if(!playing){
-   bar.innerHTML=
-    `<span class="ci"><b class="ps dp" id="ib-dpl">←</b><b class="ps dp" id="ib-dpr">→</b>Select</span>`+
+ const cTop=$('ctrlTop'),cLeft=$('ctrlLeft'),cRight=$('ctrlRight'),rDock=$('rightDock'),cMenu=$('ctrlMenu')
+ if(inputMode==='touch'){
+  cTop.hidden=cLeft.hidden=rDock.hidden=cMenu.hidden=true
+  return
+ }
+ if(!playing){
+  cTop.hidden=cLeft.hidden=rDock.hidden=true
+  cMenu.hidden=false
+  cMenu.innerHTML=inputMode==='pad'
+   ?`<span class="ci"><b class="ps dp" id="ib-dpl">←</b><b class="ps dp" id="ib-dpr">→</b>Select</span>`+
     `<span class="ci"><b class="ps x" id="ib-x">${PS_SVG.x}</b>Confirm / Fly</span>`+
     `<span class="ci"><b class="ps dp" id="ib-dpu">↑</b>Time</span>`+
     `<span class="ci"><b class="ps tr" id="ib-tr">${PS_SVG.tr}</b>Weather</span>`+
     `<span class="ci"><b class="ps sh" id="ib-l3">L3</b>Sound</span>`+
     `<span class="ci"><b class="ps sh" id="ib-opt">OPT</b>Start</span>`
-  }else{
-   bar.innerHTML=
-    `<span class="ci"><b class="ps st" id="ib-ls">L</b>Fly</span>`+
-    `<span class="ci"><b class="ps sh" id="ib-l2">L2</b><b class="ps sh" id="ib-r2">R2</b>Thr</span>`+
-    `<span class="ci"><b class="ps sh" id="ib-l1">L1</b><b class="ps sh" id="ib-r1">R1</b>Rud</span>`+
-    `<span class="ci"><b class="ps x" id="ib-x">${PS_SVG.x}</b>Boost</span>`+
-    `<span class="ci"><b class="ps o" id="ib-o">${PS_SVG.o}</b>Brake</span>`+
-    `<span class="ci"><b class="ps sq" id="ib-sq">${PS_SVG.sq}</b>Flap</span>`+
-    `<span class="ci"><b class="ps tr" id="ib-tr">${PS_SVG.tr}</b>Cam</span>`+
-    `<span class="ci"><b class="ps st" id="ib-rs">R</b>Look</span>`+
-    `<span class="ci"><b class="ps dp" id="ib-dpu">↑</b>Time</span>`+
-    `<span class="ci"><b class="ps dp" id="ib-dpr">→</b>Wx</span>`+
-    `<span class="ci"><b class="ps dp" id="ib-dpd">↓</b>HUD</span>`+
-    `<span class="ci"><b class="ps dp" id="ib-dpl">←</b>Assist</span>`+
-    `<span class="ci"><b class="ps sh" id="ib-l3">L3</b>Snd</span>`+
-    `<span class="ci"><b class="ps sh" id="ib-sh">SHR</b>Rst</span>`+
-    `<span class="ci"><b class="ps sh" id="ib-opt">OPT</b>Menu</span>`
-  }
- }else{
-  if(!playing){
-   bar.innerHTML=
-    `<span class="ci"><b class="kb">←/→</b>Select</span>`+
+   :`<span class="ci"><b class="kb">←/→</b>Select</span>`+
     `<span class="ci"><b class="kb">Enter</b>Confirm / Fly</span>`+
-    `<span class="ci"><b class="kb">M</b>Weather</span>`+
     `<span class="ci"><b class="kb">N</b>Time</span>`+
+    `<span class="ci"><b class="kb">M</b>Weather</span>`+
     `<span class="ci"><b class="kb">T</b>Assist</span>`+
     `<span class="ci"><b class="kb">U</b>Quality</span>`+
     `<span class="ci"><b class="kb">V</b>Sound</span>`+
     `<span class="ci"><b class="kb">F</b>Fullscreen</span>`
+ }else{
+  cMenu.hidden=true
+  cTop.hidden=cLeft.hidden=rDock.hidden=false
+  if(inputMode==='pad'){
+   // Top Edge: World, Time, Weather, HUD, Camera & Menu controls
+   cTop.innerHTML=
+    `<span class="ci"><b class="ps dp" id="ib-dpu">↑</b>Time</span>`+
+    `<span class="ci"><b class="ps dp" id="ib-dpr">→</b>Weather</span>`+
+    `<span class="ci"><b class="ps dp" id="ib-dpd">↓</b>HUD</span>`+
+    `<span class="ci"><b class="ps dp" id="ib-dpl">←</b>Assist</span>`+
+    `<span class="ci"><b class="ps tr" id="ib-tr">${PS_SVG.tr}</b>Cam</span>`+
+    `<span class="ci"><b class="ps sh" id="ib-l3">L3</b>Snd</span>`+
+    `<span class="ci"><b class="ps sh" id="ib-sh">SHR</b>Rst</span>`+
+    `<span class="ci"><b class="ps sh" id="ib-opt">OPT</b>Menu</span>`
+   // Left Edge: Steering, Turn/Pitch, Rudder & Free-Look
+   cLeft.innerHTML=
+    `<span class="ci"><b class="ps st" id="ib-ls">L</b>Turn / Pitch</span>`+
+    `<span class="ci"><b class="ps sh" id="ib-l1">L1</b><b class="ps sh" id="ib-r1">R1</b>Rudder</span>`+
+    `<span class="ci"><b class="ps st" id="ib-rs">R</b>Free Look</span>`
+   // Right Edge: Thrust, Boost, Flap & Brake (paired beside minimal #thrHud line!)
+   cRight.innerHTML=
+    `<span class="ci">Thrust<b class="ps sh" id="ib-l2">L2</b><b class="ps sh" id="ib-r2">R2</b></span>`+
+    `<span class="ci">Boost<b class="ps x" id="ib-x">${PS_SVG.x}</b></span>`+
+    `<span class="ci">Flap<b class="ps sq" id="ib-sq">${PS_SVG.sq}</b></span>`+
+    `<span class="ci">Brake<b class="ps o" id="ib-o">${PS_SVG.o}</b></span>`
   }else{
-   bar.innerHTML=
-    `<span class="ci"><b class="kb" id="kb-ws">W/S</b>Pitch</span>`+
-    `<span class="ci"><b class="kb" id="kb-ad">A/D</b>Bank</span>`+
-    `<span class="ci"><b class="kb" id="kb-qe">Q/E</b>Rud</span>`+
-    `<span class="ci"><b class="kb" id="kb-ud">↑/↓</b>Thr</span>`+
-    `<span class="ci"><b class="kb" id="kb-sh">Shift</b>Boost</span>`+
-    `<span class="ci"><b class="kb" id="kb-b">B</b>Brake</span>`+
-    `<span class="ci"><b class="kb" id="kb-g">G</b>Flap</span>`+
-    `<span class="ci"><b class="kb" id="kb-c">C</b>Cam</span>`+
-    `<span class="ci"><b class="kb" id="kb-lk">I/J/K/L</b>Look</span>`+
-    `<span class="ci"><b class="kb" id="kb-m">M</b>Wx</span>`+
+   // Top Edge (Keyboard)
+   cTop.innerHTML=
     `<span class="ci"><b class="kb" id="kb-n">N</b>Time</span>`+
+    `<span class="ci"><b class="kb" id="kb-m">M</b>Weather</span>`+
     `<span class="ci"><b class="kb" id="kb-h">H</b>HUD</span>`+
     `<span class="ci"><b class="kb" id="kb-t">T</b>Assist</span>`+
+    `<span class="ci"><b class="kb" id="kb-c">C</b>Cam</span>`+
     `<span class="ci"><b class="kb" id="kb-u">U</b>Qual</span>`+
     `<span class="ci"><b class="kb" id="kb-v">V</b>Snd</span>`+
     `<span class="ci"><b class="kb" id="kb-bk">Bksp</b>Rst</span>`+
     `<span class="ci"><b class="kb" id="kb-p">P</b>Menu</span>`
+   // Left Edge (Keyboard)
+   cLeft.innerHTML=
+    `<span class="ci"><b class="kb" id="kb-ws">W/S</b>Pitch</span>`+
+    `<span class="ci"><b class="kb" id="kb-ad">A/D</b>Turn</span>`+
+    `<span class="ci"><b class="kb" id="kb-qe">Q/E</b>Rudder</span>`+
+    `<span class="ci"><b class="kb" id="kb-lk">I/J/K/L</b>Look</span>`
+   // Right Edge (Keyboard)
+   cRight.innerHTML=
+    `<span class="ci">Thrust<b class="kb" id="kb-ud">↑/↓</b></span>`+
+    `<span class="ci">Boost<b class="kb" id="kb-sh">Shift</b></span>`+
+    `<span class="ci">Flap<b class="kb" id="kb-g">G</b></span>`+
+    `<span class="ci">Brake<b class="kb" id="kb-b">B</b></span>`
   }
  }
  syncCtrlBarVisibility()
 }
 
 function syncCtrlBarVisibility(){
- const bar=$('ctrlBar')
- if(inputMode==='touch'){bar.hidden=true;return}
- bar.hidden=false
- bar.classList.toggle('cinema',playing&&hudMode===2&&ctrlBarWake<=0)
+ const cTop=$('ctrlTop'),cLeft=$('ctrlLeft'),rDock=$('rightDock'),cMenu=$('ctrlMenu')
+ if(inputMode==='touch'){
+  cTop.hidden=cLeft.hidden=rDock.hidden=cMenu.hidden=true
+  return
+ }
+ const hideCinema=playing&&hudMode===2&&ctrlBarWake<=0
+ for(const el of [cTop,cLeft,rDock])el.classList.toggle('cinema',hideCinema)
 }
 
 function setInputMode(mode){
@@ -1744,6 +1779,14 @@ function draw(t){
   })
   notice-=dt;$('tip').hidden=notice<=0
   $('lever').style.marginTop=(.5-gas)*98+'px'
+  if(inputMode!=='touch'){
+   const thrVal=Math.round((activeBoost?max(gas,1):gas)*100)
+   const pctEl=$('thrPct'),fillEl=$('thrFill')
+   pctEl.textContent=thrVal+'%'
+   pctEl.classList.toggle('bst',activeBoost)
+   fillEl.style.height=thrVal+'%'
+   fillEl.classList.toggle('bst',activeBoost)
+  }
   if(hudMode!==2&&(clock-lastHud>.09||clock<lastHud)){
    lastHud=clock
    const kmh=Math.round((underwater?spd:flight.ias)*3.6),altM=Math.round(P.y)
