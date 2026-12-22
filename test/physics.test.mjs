@@ -4,6 +4,7 @@
 // node test/physics.test.mjs
 import * as T from 'three'
 import {createFlight,createAtmosphere} from '../src/physics.js'
+import {banyanTree,mangoJackTree,coconutPalm,betelPalm,bambooGrove,bananaCluster} from '../src/scenery.js'
 const flat=()=>40
 const hill=(x,z)=>40+Math.max(0,-z-200)*.25
 const mountain=(x,z)=>180+45*Math.sin(x*.015)*Math.cos(z*.015)
@@ -127,5 +128,111 @@ await run('deliberate lake dive',lake,{y:240,speed:70,pitch:-.55,expectType:'dit
  assert('shake-free rain/thunder/snow',maxJitter<1e-5,`maxRate ${maxJitter.toFixed(6)} rad/s`)
 }
 
-console.log(fails?fails+' failing':'all 17 scenarios passed')
+// 18. L1/R1 Airborne Fast Flat Turn (Assist ON): smooth spool-up (no snap), minimal bank (<5 deg), zero skid (<1 deg), smooth stop
+{
+ const surf=(x,z)=>Math.max(flat(x,z),0)
+ const f=createFlight({height:flat,surface:surf,atmosphere:createAtmosphere(flat)})
+ f.reset(0,450,0,0,52);f.gas=.72
+ f.step(1/60,{pitch:0,roll:0,yaw:1,flaps:false,brake:false,boost:false})
+ const firstFrameStep=Math.abs(f.yaw) // must NOT snap/teleport on frame 1!
+ let maxBank=0,maxSlip=0
+ for(let i=0;i<119;i++){
+  f.step(1/60,{pitch:0,roll:0,yaw:1,flaps:false,brake:false,boost:false})
+  maxBank=Math.max(maxBank,Math.abs(f.bank))
+  maxSlip=Math.max(maxSlip,Math.abs(f.beta))
+ }
+ const yawAt2s=f.yaw
+ const velHeading=Math.atan2(f.vel.x,-f.vel.z)
+ const velTrackErr=Math.abs(Math.atan2(Math.sin(velHeading-f.yaw),Math.cos(velHeading-f.yaw)))
+ // Release R1 and verify smooth stop
+ for(let i=0;i<60;i++)f.step(1/60,{pitch:0,roll:0,yaw:0,flaps:false,brake:false,boost:false})
+ const ok=firstFrameStep<.005&&yawAt2s>1.35&&maxBank<.09&&maxSlip<.015&&velTrackErr<.015&&Math.abs(f.flatYawRate)<.005
+ assert('L1/R1 flat turn air (Assist On)',ok,`yaw ${(yawAt2s*180/Math.PI).toFixed(1)}deg bank ${(maxBank*180/Math.PI).toFixed(1)}deg slip ${(maxSlip*180/Math.PI).toFixed(2)}deg stopRate ${f.flatYawRate.toFixed(4)}`)
+}
+
+// 19. L1/R1 Airborne Fast Flat Turn (Assist OFF): smooth left turn (L1 = -1), flat wings, zero skid, smooth stop
+{
+ const surf=(x,z)=>Math.max(flat(x,z),0)
+ const f=createFlight({height:flat,surface:surf,atmosphere:createAtmosphere(flat)})
+ f.assist=false;f.reset(0,450,0,0,52);f.gas=.72
+ let maxBank=0,maxSlip=0
+ for(let i=0;i<120;i++){
+  f.step(1/60,{pitch:0,roll:0,yaw:-1,flaps:false,brake:false,boost:false})
+  maxBank=Math.max(maxBank,Math.abs(f.bank))
+  maxSlip=Math.max(maxSlip,Math.abs(f.beta))
+ }
+ const yawAt2s=f.yaw
+ for(let i=0;i<60;i++)f.step(1/60,{pitch:0,roll:0,yaw:0,flaps:false,brake:false,boost:false})
+ const ok=yawAt2s<-1.35&&maxBank<.11&&maxSlip<.02&&Math.abs(f.flatYawRate)<.005
+ assert('L1/R1 flat turn air (Assist Off)',ok,`yaw ${(yawAt2s*180/Math.PI).toFixed(1)}deg bank ${(maxBank*180/Math.PI).toFixed(1)}deg slip ${(maxSlip*180/Math.PI).toFixed(2)}deg`)
+}
+
+// 20. L1/R1 Speed-Adaptive Turn Rate + Ground & Water Taxi Turning (Assist On & Off)
+{
+ const surf=(x,z)=>Math.max(flat(x,z),0)
+ const fSlow=createFlight({height:flat,surface:surf,atmosphere:createAtmosphere(flat)})
+ const fFast=createFlight({height:flat,surface:surf,atmosphere:createAtmosphere(flat)})
+ fSlow.reset(0,500,0,0,42);fSlow.gas=.65
+ fFast.reset(0,500,0,0,98);fFast.gas=1
+ for(let i=0;i<60;i++){
+  fSlow.step(1/60,{pitch:0,roll:0,yaw:1,flaps:false,brake:false,boost:false})
+  fFast.step(1/60,{pitch:0,roll:0,yaw:1,flaps:false,brake:false,boost:true})
+ }
+ // Ground taxi turn (Runway y=32)
+ const rwy=()=>32,rSurf=()=>32
+ const fGrd=createFlight({height:rwy,surface:rSurf,atmosphere:createAtmosphere(rwy)})
+ fGrd.reset(0,33.4,0,0,0);fGrd.gas=.45
+ for(let i=0;i<120;i++)fGrd.step(1/60,{pitch:0,roll:0,yaw:1,flaps:false,brake:false,boost:false})
+ // Water taxi turn (Lake y=-8)
+ const wSurf=()=>0
+ const fWat=createFlight({height:lake,surface:wSurf,atmosphere:createAtmosphere(lake)})
+ fWat.assist=false;fWat.reset(0,1.45,0,0,8);fWat.gas=.45
+ for(let i=0;i<120;i++)fWat.step(1/60,{pitch:0,roll:0,yaw:-1,flaps:false,brake:false,boost:false})
+ const ok=fSlow.flatYawRate>fFast.flatYawRate*1.35&&fGrd.onGround&&fGrd.yaw>.8&&fWat.onWater&&fWat.yaw<-.7
+ assert('L1/R1 speed-scaling, ground & water',ok,`rate42 ${fSlow.flatYawRate.toFixed(2)} > rate98 ${fFast.flatYawRate.toFixed(2)} grdYaw ${(fGrd.yaw*180/Math.PI).toFixed(0)}deg watYaw ${(fWat.yaw*180/Math.PI).toFixed(0)}deg`)
+}
+
+// 21. Bangladeshi Flora Archetypes Integrity & Root-Anchoring (Zero Floating Guarantee)
+{
+ const geos=[
+  ['Bot',banyanTree()],['Aam/Kathal',mangoJackTree()],['Narkel',coconutPalm()],
+  ['Supari',betelPalm()],['Bansh-jhar',bambooGrove()],['Kola',bananaCluster()],
+ ]
+ let allAnchored=true,totalTris=0
+ for(const [,g] of geos){
+  g.computeBoundingBox()
+  const tri=(g.index?g.index.count:g.attributes.position.count)/3
+  totalTris+=tri
+  if(!g.attributes.color||!g.attributes.aPart||g.boundingBox.min.y>-.15||!isFinite(g.boundingSphere.radius)){
+   allAnchored=false
+  }
+ }
+ assert('Bangladeshi flora root-anchored',allAnchored&&totalTris<2600,`6 archetypes total ${totalTris} tris (all roots y < -0.15m)`)
+}
+
+// 22. Village, Runway, Road, River & Khal Clearance (Zero Overlap / Zero Water Intrusion)
+{
+ const tau=Math.PI*2
+ const KHAL_ZS=[-1520,920,-5650,4450]
+ const villages=[
+  [1140,-1960],[540,-1880],[1180,-980],[610,-940],[-1240,-1020],
+  [1480,-2850],[-1360,-2550],[1220,-4750],[-1320,-4850],[1480,-6250],
+  [-1180,320],[1560,380],[1820,1520],[-1580,1680],[1450,3250],
+  [-1420,3550],[2050,-4100],[-1820,-6850],
+ ]
+ const roadAt=z=>520+260*Math.sin(z*tau/8192)+90*Math.sin(z*tau/2048)
+ const riverX=z=>-520+390*Math.sin(z*tau/16384+.42)+185*Math.sin(z*tau/4096-.75)+70*Math.sin(z*tau/1024)
+ const riverHalf=z=>178+46*Math.sin(z*tau/8192+1.1)
+ const khalZAt=(x,kz0)=>kz0+155*Math.sin(x*tau/8192+kz0*.001)+58*Math.sin(x*tau/2048)
+ let violations=0
+ for(const [vx,vz] of villages){
+  if(Math.abs(vx-865)<220&&Math.abs(vz+3350)<1900)violations++
+  if(Math.abs(vx-roadAt(vz))<140)violations++
+  if(Math.abs(vx-riverX(vz))<riverHalf(vz)+140)violations++
+  for(const kz0 of KHAL_ZS)if(Math.abs(vz-khalZAt(vx,kz0))<160)violations++
+ }
+ assert('village/river/khal/runway clear',violations===0,`${villages.length} villages verified, ${violations} conflicts`)
+}
+
+console.log(fails?fails+' failing':'all 22 scenarios passed')
 process.exit(fails?1:0)

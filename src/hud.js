@@ -1,9 +1,8 @@
-// Clean Corner-Only Heading-Up Alpine Navigation Radar minimap (showing Lake, Winding
-// Alpine River, Valley Highway, Runway 36/18 ILS approach centerline, and Golden Rings).
-// Zero center-screen gyro/reticle overlays — 100% unobstructed panoramic flight view!
+// Clean Corner-Only Heading-Up Bengal Delta Navigation Radar minimap (showing wide Boro Nodi,
+// Char islands, tributary Khal canals, Haor/Beel basin, Highway, Runway 36/18 ILS centerline & Rings).
 const {sin,cos,PI,abs,max,min,hypot,round}=Math,tau=PI*2
 
-export function createHud({radarCanvas,roadAt,riverX,gates,L}){
+export function createHud({radarCanvas,roadAt,riverX,khalZs=[],gates,L}){
  const rctx=radarCanvas.getContext('2d')
  let rw=0,rh=0,dpr=1,lastRadar=-1,wasRadarVis=false
 
@@ -32,9 +31,9 @@ export function createHud({radarCanvas,roadAt,riverX,gates,L}){
   rctx.save()
   rctx.beginPath();rctx.arc(cx,cy,rad,0,tau);rctx.clip()
 
-  rctx.fillStyle='rgba(7,22,39,.66)'
+  rctx.fillStyle='rgba(7,24,34,.68)'
   rctx.fillRect(0,0,rw,rh)
-  rctx.strokeStyle='rgba(190,225,255,.14)'
+  rctx.strokeStyle='rgba(190,235,220,.14)'
   rctx.lineWidth=1*dpr
   rctx.beginPath();rctx.arc(cx,cy,rad*.5,0,tau);rctx.stroke()
 
@@ -43,10 +42,28 @@ export function createHud({radarCanvas,roadAt,riverX,gates,L}){
   rctx.rotate(yaw)
   const toMap=(tx,tz)=>[(tx-wx)*m2px,(tz-wz)*m2px]
 
-  // 1. Winding Alpine River Ribbon
+  // 1. Tributary Khal Canals
+  if(khalZs.length){
+   rctx.strokeStyle='rgba(54,182,198,.42)'
+   rctx.lineWidth=max(1.3*dpr,48*m2px)
+   rctx.lineCap='round'
+   for(const kz0 of khalZs){
+    if(abs(kz0-wz)>range*1.3)continue
+    rctx.beginPath()
+    let firstK=true
+    for(let x=-3200;x<=3200;x+=240){
+     const kz=kz0+155*sin(x*tau/8192+kz0*.001)+58*sin(x*tau/2048)
+     const [mx,mz]=toMap(x,kz)
+     if(firstK){rctx.moveTo(mx,mz);firstK=false}else rctx.lineTo(mx,mz)
+    }
+    rctx.stroke()
+   }
+  }
+
+  // 2. Wide Meandering Bangladeshi Boro Nodi
   if(riverX){
-   rctx.strokeStyle='rgba(46,168,218,.52)'
-   rctx.lineWidth=max(2.6*dpr,115*m2px)
+   rctx.strokeStyle='rgba(46,174,196,.56)'
+   rctx.lineWidth=max(3.6*dpr,340*m2px)
    rctx.lineCap='round'
    rctx.beginPath()
    let firstR=true
@@ -57,17 +74,17 @@ export function createHud({radarCanvas,roadAt,riverX,gates,L}){
    rctx.stroke()
   }
 
-  // 2. Alpine Lake
+  // 3. Haor / Beel Wetland Basin
   const [lx,lz]=toMap(-350,-3350)
-  rctx.fillStyle='rgba(38,148,204,.50)'
-  rctx.strokeStyle='rgba(125,216,255,.48)'
+  rctx.fillStyle='rgba(40,158,186,.50)'
+  rctx.strokeStyle='rgba(125,224,235,.46)'
   rctx.lineWidth=1*dpr
   rctx.beginPath()
-  rctx.ellipse(lx,lz,1250*m2px,1500*m2px,0,0,tau)
+  rctx.ellipse(lx,lz,1180*m2px,1420*m2px,0,0,tau)
   rctx.fill();rctx.stroke()
 
-  // 3. Winding Valley Highway
-  rctx.strokeStyle='rgba(232,208,150,.36)'
+  // 4. Winding Delta Highway
+  rctx.strokeStyle='rgba(235,204,145,.38)'
   rctx.lineWidth=1.4*dpr
   rctx.beginPath()
   let first=true
@@ -77,7 +94,7 @@ export function createHud({radarCanvas,roadAt,riverX,gates,L}){
   }
   rctx.stroke()
 
-  // 4. Runway 36 / 18 + Dashed ILS Extended Centerline
+  // 5. Runway 36 / 18 + Dashed ILS Extended Centerline
   const [rx1,rz1]=toMap(865,-2690)
   const [rx2,rz2]=toMap(865,-4010)
   const [ix1,iz1]=toMap(865,-900)
@@ -92,7 +109,7 @@ export function createHud({radarCanvas,roadAt,riverX,gates,L}){
   rctx.lineCap='butt'
   rctx.beginPath();rctx.moveTo(rx1,rz1);rctx.lineTo(rx2,rz2);rctx.stroke()
 
-  // 5. Golden Ring Route Waypoints
+  // 6. Golden Ring Route Waypoints
   if(!free&&gates){
    for(let i=gate;i<gates.length;i++){
     const g=gates[i]
@@ -117,7 +134,7 @@ export function createHud({radarCanvas,roadAt,riverX,gates,L}){
   }
   rctx.restore()
 
-  // 6. Rotating North 'N' Bezel Indicator
+  // 7. Rotating North 'N' Bezel Indicator
   const na=-PI*.5+yaw
   const nx=cx+cos(na)*(rad-8*dpr),ny=cy+sin(na)*(rad-8*dpr)
   rctx.fillStyle='#ff8570'
@@ -125,7 +142,7 @@ export function createHud({radarCanvas,roadAt,riverX,gates,L}){
   rctx.textAlign='center';rctx.textBaseline='middle'
   rctx.fillText('N',nx,ny)
 
-  // 7. Center Aircraft Silhouette
+  // 8. Center Aircraft Silhouette
   const s=5.5*dpr
   rctx.fillStyle='#ffffff'
   rctx.strokeStyle='rgba(10,25,42,.8)'

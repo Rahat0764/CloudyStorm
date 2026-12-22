@@ -3,7 +3,7 @@
 // terrain height grids are generated once, cached locally in the browser, and
 // loaded in milliseconds on every subsequent visit while HTML updates stay instant.
 
-export const SW_CACHE_VERSION='cloudystorm-pwa-v7'
+export const SW_CACHE_VERSION='cloudystorm-pwa-v8'
 const DB_NAME='cloudystorm-local-v1'
 const STORE='buffers'
 let isPlayingFn=()=>false

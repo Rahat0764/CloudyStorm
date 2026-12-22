@@ -1,9 +1,9 @@
 // Rigid-body 6-DoF flight model, high-ceiling turbo-normalized STOL climb performance,
-// coordinated turn aerodynamics, amphibious water buoyancy/hydroplaning, and 100% shake-free
-// weather atmosphere (rain, snow & thunder never disturb or vibrate the aircraft).
+// coordinated turn aerodynamics, L1/R1 smooth speed-adaptive zero-skid flat turn,
+// amphibious water buoyancy/hydroplaning, and 100% shake-free weather atmosphere.
 // Body axes match the mesh: +x right, +y up, -z forward. SI units.
 import {Vector3 as V,Quaternion as Q,Euler} from 'three'
-const {sin,cos,abs,max,min,exp,sqrt,sign,PI,floor,asin,atan2}=Math
+const {sin,cos,abs,max,min,exp,sqrt,sign,PI,floor,asin,atan2,hypot}=Math
 const clamp=(x,a=0,b=1)=>max(a,min(b,x))
 const G=9.81
 
@@ -24,8 +24,8 @@ const HULL=[[-5.53,1.19,-.18],[5.53,1.19,-.18],[0,-.2,-2.65],[0,-.62,0],[0,1.55,
 export const WEATHER=[
  {name:'Dynamic',wind:4.5,gust:0,thermal:0,rain:0,snow:0,thunder:0,overcast:0,dynamic:true},
  {name:'Clear',wind:3.2,gust:0,thermal:0,rain:0,snow:0,thunder:0,overcast:0},
- {name:'Rain',wind:6.5,gust:0,thermal:0,rain:.88,snow:0,thunder:0,overcast:.68},
- {name:'Thunder',wind:10.5,gust:0,thermal:0,rain:1,snow:0,thunder:1,overcast:.92},
+ {name:'Rain',wind:6.5,gust:0,thermal:0,rain:.88,snow:0,thunder:0,overcast:.76},
+ {name:'Thunder',wind:10.5,gust:0,thermal:0,rain:1,snow:0,thunder:1,overcast:.94},
  {name:'Snowfall',wind:4.2,gust:0,thermal:0,rain:0,snow:1,thunder:0,overcast:.58},
  {name:'Calm',wind:1.2,gust:0,thermal:0,rain:0,snow:0,thunder:0,overcast:0},
 ]
@@ -42,7 +42,7 @@ export function createAtmosphere(){
    w=stages[idx]
    const c=.5-.5*cos(age*2*PI/130);k=clamp(.65+c*.5,.4,1.2)
   }
-  const ease=1-exp(-dt/3.2)
+  const ease=1-exp(-dt/2.4)
   now.wind+=(w.wind*k-now.wind)*ease
   now.gust=0;now.thermal=0
   for(const key of ['rain','snow','thunder','overcast'])now[key]+=((w[key]||0)-now[key])*ease
@@ -60,7 +60,7 @@ export function createAtmosphere(){
  }
 }
 
-const air=new V(),airB=new V(),force=new V(),moment=new V()
+const air=new V(),airB=new V(),force=new V(),moment=new V(),Y_UP=new V(0,1,0)
 const tmp=new V(),tmp2=new V(),arm=new V(),pv=new V(),nrm=new V(),long=new V(),lat=new V(),fw=new V()
 const inv=new Q(),dq=new Q(),eu=new Euler()
 
@@ -72,6 +72,7 @@ export function createFlight({height,surface,atmosphere}){
   pitch:0,yaw:0,bank:0,gamma:0,wind:new V(),
   elevator:0,aileron:0,rudder:0,trim:0,flapPos:0,airTime:0,touch:false,
   guard:0,scrape:0,scrapeCool:0,agl:0,onWater:false,waterTime:0,
+  flatTurn:0,flatYawRate:0,
  }
  function angles(){
   eu.setFromQuaternion(s.q,'YXZ');s.pitch=eu.x;s.yaw=-eu.y;s.bank=-eu.z
@@ -82,11 +83,13 @@ export function createFlight({height,surface,atmosphere}){
   s.q.setFromEuler(eu.set(speed?0:.19,-heading,0,'YXZ'))
   s.vel.set(sin(heading)*speed,0,-cos(heading)*speed);s.w.set(0,0,0)
   s.gas=speed?.6:0;s.elevator=s.aileron=s.rudder=s.trim=s.flapPos=0;s.airTime=0;s.gload=1
-  s.onGround=!speed;s.airborne=!!speed;s.stall=s.alpha=s.beta=0;s.touch=false;s.guard=s.scrape=s.scrapeCool=0;s.onWater=false;s.waterTime=0;angles()
+  s.onGround=!speed;s.airborne=!!speed;s.stall=s.alpha=s.beta=0;s.touch=false;s.guard=s.scrape=s.scrapeCool=0;s.onWater=false;s.waterTime=0
+  s.flatTurn=0;s.flatYawRate=0;angles()
  }
  function controls(c,dt,qbar){
   const move=(a,b,rate)=>a+clamp(b-a,-rate*dt,rate*dt)
   const cmdGas=c.boost?max(s.gas,.88):s.gas
+  const flatActive=abs(s.flatTurn)>.015&&abs(c.roll)<.22
   let de,da,dr
   if(s.assist){
    const p=-s.w.z,q=s.w.x,r=-s.w.y,V_=max(s.ias,20)
@@ -94,19 +97,22 @@ export function createFlight({height,surface,atmosphere}){
     // Realistic taildragger ground roll: raise tail gently as speed passes 14 m/s unless pilot pulls back to rotate
     const tailRaise=cmdGas>.35&&abs(c.pitch)<.12?clamp((s.ias-13.5)/13,0,1)*-.18:0
     de=clamp(c.pitch*.94+tailRaise,-1,1)
-    da=c.roll*.45
+    da=flatActive?clamp((-s.bank*1.4-p)*.55,-.45,.45):c.roll*.45
     const steerGain=clamp(1.15-s.ias/42,.28,1)
-    dr=clamp((c.roll*.65+c.yaw*.95)*steerGain-r*(abs(c.roll)>.04||abs(c.yaw)>.04?.25:1.15),-1,1)
+    dr=clamp((c.roll*.65+s.flatTurn*.35)*steerGain-r*(abs(c.roll)>.04||abs(s.flatTurn)>.04?.35:1.15),-1,1)
    }else{
-    // Weighted, organic roll & dihedral turn dynamics
+    // Weighted, organic roll & dihedral turn dynamics; keeps wings nearly flat (~3.4 deg max) during L1/R1 flat turn!
     let rollRateCmd
-    if(abs(c.roll)>.035){
+    if(flatActive){
+     const flatBankTarget=s.flatTurn*.058
+     rollRateCmd=clamp((flatBankTarget-s.bank)*2.6,-1.35,1.35)
+    }else if(abs(c.roll)>.035){
      const targetBank=c.roll*1.08
      rollRateCmd=clamp((targetBank-s.bank)*2.35,-1.45,1.45)
     }else{
      rollRateCmd=clamp(-s.bank*.68,-.58,.58)
     }
-    da=clamp((rollRateCmd-p)*.82,-1,1)
+    da=clamp((rollRateCmd-p)*.84,-1,1)
 
     // Strong high-altitude climb authority at climb power + textbook approach glide at low throttle
     const vSafe=33.5-9.8*clamp((cmdGas-.30)*1.55,0,1)
@@ -117,17 +123,21 @@ export function createFlight({height,surface,atmosphere}){
     const aCmd=clamp((n*AIRCRAFT.mass*G/max(qbar*AIRCRAFT.S,1)-cl0)/cla,-.17,c.flaps?.23:.255)
     const qCmd=(n-cos(s.bank)*cos(s.pitch))*G/max(s.tas,22)
     de=clamp((.9*aCmd-.06)/.28+2.5*(aCmd-s.alpha)+1.35*(qCmd-q),-1,1)
-    // Coordinated-turn rudder
-    dr=clamp(2.75*s.beta+c.yaw*.65+sin(s.bank)*.07,-1,1)
+    // Pure sideslip-canceling rudder during flat turn so aerodynamic torque never fights coordinated flat yaw
+    dr=flatActive?clamp(2.8*s.beta-r*.45,-1,1):clamp(2.75*s.beta+sin(s.bank)*.07,-1,1)
    }
-   s.elevator=move(s.elevator,de,5.4);s.aileron=move(s.aileron,da,5.8);s.rudder=move(s.rudder,dr,5.0)
+   s.elevator=move(s.elevator,de,5.4);s.aileron=move(s.aileron,da,5.8);s.rudder=move(s.rudder,dr,5.2)
   }else{
+   const p=-s.w.z,r=-s.w.y
    s.trim=clamp(s.trim+(c.trim||0)*dt*.25,-.6,.6)
-   // Natural aerodynamic elevator blowback & pitch-rate damping prevents inadvertent inverted loop/stall during manual keyboard/stick climbs
    const aoaRelief=s.airborne&&c.pitch>0?max(0,s.alpha-.22)*3.0+max(0,s.pitch-.78)*1.65+max(0,s.w.x)*.42:0
-   s.elevator=move(s.elevator,clamp(c.pitch*.82+s.trim-aoaRelief,-1,1),3.6)
-   s.aileron=move(s.aileron,clamp(c.roll+(abs(c.roll)<.03?-s.bank*.18+s.w.z*.12:0),-1,1),4.4)
-   s.rudder=move(s.rudder,clamp(c.yaw+1.25*s.beta,-1,1),3.6)
+   const flatPitchHold=!s.onGround&&flatActive&&abs(c.pitch)<.10?clamp(-s.gamma*.42-.08*s.w.x,-.22,.26):0
+   s.elevator=move(s.elevator,clamp(c.pitch*.82+s.trim+flatPitchHold-aoaRelief,-1,1),3.8)
+   const flatLevel=flatActive?clamp((s.flatTurn*.058-s.bank)*1.95-p*.68,-.85,.85):0
+   s.aileron=move(s.aileron,clamp(c.roll+(flatActive?flatLevel:(abs(c.roll)<.03?-s.bank*.18+s.w.z*.12:0)),-1,1),4.8)
+   // In Assist Off, keep traditional rudder deflection ONLY when actively spin/slip-maneuvering with large stick roll; otherwise clean zero-skid flat turn
+   const manualSlip=!s.onGround&&abs(c.roll)>.35
+   s.rudder=move(s.rudder,manualSlip?clamp((c.yaw||0)+1.25*s.beta,-1,1):clamp(2.2*s.beta-r*.35,-1,1),4.4)
   }
  }
 
@@ -135,6 +145,12 @@ export function createFlight({height,surface,atmosphere}){
  s.step=(dt,c)=>{
   const events=[],A=AIRCRAFT
   s.waterTime+=dt
+  const yawCmd=clamp(c.yaw||0,-1,1)
+  // Smooth ease-in (~0.13s) and smooth ease-out (~0.11s) so L1/R1 never snaps or teleports and glides smoothly to rest on release!
+  const flatEase=1-exp(-dt*(abs(yawCmd)>.02?7.6:9.2))
+  s.flatTurn+=(yawCmd-s.flatTurn)*flatEase
+  if(abs(s.flatTurn)<1e-4&&abs(yawCmd)<=.02)s.flatTurn=0
+
   const rho=atmosphere.density(s.pos.y)
   s.wind.copy(atmosphere.sample(s.pos))
   air.copy(s.vel).sub(s.wind)
@@ -174,7 +190,6 @@ export function createFlight({height,surface,atmosphere}){
   }
   const boost=!!c.boost
   const cmdGas=boost?max(s.gas,.88):s.gas
-  // Crisp idle glide at low throttle + full turbo-normalized climb thrust up into the high stratosphere (>15,000m!)
   const effGas=cmdGas*(.42+.58*cmdGas)*(1-.55*s.guard)
   const lapse=exp(-max(0,s.pos.y-10500)/6200)
   let thrust=effGas*min(boost?A.boost:A.thrust,(boost?A.boostPower:A.power)*.84/max(forwardSpeed,1))*lapse
@@ -188,7 +203,10 @@ export function createFlight({height,surface,atmosphere}){
   const cn=.078*s.beta-(.115-.05*sig)*r*bh-.028*p*bh+.058*dr-.005*da
   const pitchM=qbar*A.S*A.c*cm
   let rollM=qbar*A.S*A.b*clr,yawM=qbar*A.S*A.b*cn
-  if(!s.assist){const tf=thrust/A.thrust;rollM-=12*tf;yawM-=28*tf*clamp(1-forwardSpeed/65)}
+  if(!s.assist){
+   const tf=thrust/A.thrust*(1-clamp(abs(s.flatTurn)*1.4,0,1))
+   rollM-=12*tf;yawM-=28*tf*clamp(1-forwardSpeed/65)
+  }
   const wash=cmdGas*290*clamp(1-Va/38)
   yawM+=wash*dr*1.65
   moment.set(pitchM+wash*de,-yawM,-rollM)
@@ -215,7 +233,7 @@ export function createFlight({height,surface,atmosphere}){
    const dEff=isWater?g.d*1.25:g.d
    const vn=pv.dot(nrm),N=max(0,kEff*min(depth,.50)-dEff*vn)
    fw.set(0,0,-1).applyQuaternion(s.q)
-   if(!g.main)fw.applyAxisAngle(nrm,s.rudder*(isWater?.52:.44)*clamp(1.25-spdNow/45,.22,1))
+   if(!g.main)fw.applyAxisAngle(nrm,(s.rudder+s.flatTurn*.55)*(isWater?.52:.44)*clamp(1.25-spdNow/45,.22,1))
    long.copy(fw).addScaledVector(nrm,-fw.dot(nrm)).normalize()
    lat.copy(long).cross(nrm)
    const vl=pv.dot(long),vs=pv.dot(lat)
@@ -226,7 +244,7 @@ export function createFlight({height,surface,atmosphere}){
    const fs=-N*(isWater?.38:.78)*clamp(vs/.7,-1,1)
    tmp2.copy(nrm).multiplyScalar(N).addScaledVector(long,fl).addScaledVector(lat,fs)
    force.add(tmp2)
-   if(s.assist)arm.y*=.32
+   if(s.assist||abs(s.flatTurn)>.02)arm.y*=.30
    tmp2.crossVectors(arm,tmp2).applyQuaternion(inv);moment.add(tmp2)
   }
 
@@ -280,6 +298,34 @@ export function createFlight({height,surface,atmosphere}){
   tmp.copy(force);tmp.y+=A.mass*G;tmp.applyQuaternion(inv);s.gload=tmp.y/(A.mass*G)
 
   s.vel.addScaledVector(force,dt/A.mass)
+
+  // L1 / R1 Speed-Adaptive Zero-Skid Flat Turn (Ground, Water & Air in both Assist On and Assist Off):
+  // Rotates aircraft heading AND horizontal velocity vector in lockstep around World Up (+Y),
+  // eliminating sideways skid while keeping wings flat!
+  if(abs(s.flatTurn)>1e-4){
+   const hSpd=hypot(s.vel.x,s.vel.z)
+   if(s.onGround){
+    const moveAuth=clamp(max(hSpd/3.0,cmdGas*.32),0,1)
+    const hiTaper=clamp(1.24-hSpd/48,.36,1)
+    s.flatYawRate=s.flatTurn*.98*moveAuth*hiTaper*(s.onWater?.88:1)
+   }else{
+    const rollBlend=1-clamp((abs(c.roll||0)-.35)*1.5,0,.80)
+    const lowAuth=clamp((Va-5)/17,.24,1)
+    const spdScale=clamp(55/max(Va,32),.48,1.06)
+    s.flatYawRate=s.flatTurn*.96*lowAuth*spdScale*rollBlend
+   }
+   const dYaw=s.flatYawRate*dt
+   if(abs(dYaw)>1e-7){
+    dq.setFromAxisAngle(Y_UP,-dYaw)
+    s.q.premultiply(dq).normalize()
+    const cy2=cos(dYaw),sy2=sin(dYaw),vx=s.vel.x,vz=s.vel.z
+    s.vel.x=vx*cy2-vz*sy2
+    s.vel.z=vx*sy2+vz*cy2
+   }
+  }else{
+   s.flatYawRate=0
+  }
+
   s.pos.addScaledVector(s.vel,dt)
   const w=s.w,Ix=A.Iy,Iy=A.Iz,Iz=A.Ix
   const ax=(moment.x-(Iz-Iy)*w.y*w.z)/Ix

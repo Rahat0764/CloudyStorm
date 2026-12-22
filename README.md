@@ -10,7 +10,7 @@ A self-contained WebGL 2 procedural alpine flight simulator built with Three.js 
 |---|---|---|---|
 | Climb / descend | `W` / `S` | Left stick vertical | Left stick vertical |
 | Bank left / right | `A` / `D` or `←` / `→` | Left stick horizontal | Left stick horizontal |
-| Rudder / ground steering | `Q` / `E` | `◀` `▶` (Assist Off) | — |
+| Fast flat turn (wings-level, zero skid) | `Q` / `E` | `◀` `▶` | `L1` / `R1` (`LB` / `RB`) |
 | Free-look camera orbit | Drag sky (`R` reset) | Drag open sky | Right stick |
 | Elevator trim (Assist Off) | `Z` / `X` | — | — |
 | Flight Assist toggle | `T` | Menu `Assist` button | — |
