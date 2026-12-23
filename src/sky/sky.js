@@ -168,7 +168,10 @@ export async function createSkySystem({ scene, renderer, camera, quality }) {
         mode: 'practical',
         lightMargin: 320,
       })
-      csm.camera = camera
+      // Do NOT assign csm.camera here: CSMShadowNode.setup() only runs its
+      // _init() (which builds the cascade shadow nodes) while camera is null.
+      // Pre-assigning it left _shadowNodes empty and crashed material builds
+      // ("reading 'oneMinus'"), turning every lit surface black.
       csm.fade = true
       dirLight.shadow.shadowNode = csm
     } else {
@@ -274,7 +277,7 @@ export async function createSkySystem({ scene, renderer, camera, quality }) {
 
   // ---------------- GPU Weather Precipitation (Rain & Snow) ----------------
   const dropCount = 1600
-  const dropGeo = new THREE.PlaneGeometry(0.045, 1.45)
+  const dropGeo = new THREE.PlaneGeometry(0.016, 0.85)
   const dropSeeds = new Float32Array(dropCount * 3)
   for (let i = 0; i < dropCount; i++) {
     dropSeeds[i * 3] = (Math.random() - 0.5) * 90
@@ -301,7 +304,7 @@ export async function createSkySystem({ scene, renderer, camera, quality }) {
     return vec3(relX.add(drift), relY, relZ).add(local)
   })()
   precipMat.colorNode = mix(vec3(0.76, 0.86, 0.98), vec3(0.96, 0.98, 1.0), uSnow)
-  precipMat.opacityNode = clamp(uRain.mul(0.38).add(uSnow.mul(0.68)), 0.0, 0.75)
+  precipMat.opacityNode = clamp(uRain.mul(0.2).add(uSnow.mul(0.55)), 0.0, 0.6)
 
   const precipMesh = new THREE.InstancedMesh(dropGeo, precipMat, dropCount)
   precipMesh.frustumCulled = false
@@ -425,8 +428,8 @@ export async function createSkySystem({ scene, renderer, camera, quality }) {
 
     // Hemisphere fill + Aerial Fog color
     const dayFog = new THREE.Color().setRGB(
-      THREE.MathUtils.lerp(0.88, 0.63, THREE.MathUtils.smoothstep(sunY, 0.02, 0.35)),
-      THREE.MathUtils.lerp(0.56, 0.80, THREE.MathUtils.smoothstep(sunY, 0.0, 0.35)),
+      THREE.MathUtils.lerp(0.82, 0.42, THREE.MathUtils.smoothstep(sunY, 0.02, 0.35)),
+      THREE.MathUtils.lerp(0.52, 0.66, THREE.MathUtils.smoothstep(sunY, 0.0, 0.35)),
       THREE.MathUtils.lerp(0.46, 0.93, THREE.MathUtils.smoothstep(sunY, 0.0, 0.35)),
     )
     const nightFog = new THREE.Color(0.055, 0.095, 0.165)
@@ -434,7 +437,7 @@ export async function createSkySystem({ scene, renderer, camera, quality }) {
     fog.color.copy(dayFog).lerp(nightFog, nightFactor).lerp(stormFog, overcast * 0.68)
     // Clearer air at high altitude, mistier in monsoon rain
     const altClear = Math.exp(-Math.max(0, camera.position.y) / 5500)
-    fog.density = (0.000026 + overcast * 0.000045 + rain * 0.000055) * (0.35 + 0.65 * altClear)
+    fog.density = (0.000017 + overcast * 0.000038 + rain * 0.000048) * (0.35 + 0.65 * altClear)
 
     hemiLight.color.copy(fog.color).offsetHSL(0, 0.06, 0.12)
     hemiLight.groundColor.setRGB(0.22, 0.28, 0.18).lerp(new THREE.Color(0.06, 0.09, 0.14), nightFactor)

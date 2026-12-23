@@ -64,7 +64,7 @@ export async function createRenderer(canvas, quality) {
     if (s.aa === 'fxaa' || s.aa === 'traa') {
       // FXAA runs on tone-mapped sRGB colour, so convert first and disable the auto transform
       pipeline.outputColorTransform = false
-      out = fxaa(renderOutput(out, renderer.toneMapping, renderer.outputColorSpace))
+      out = fxaa(renderOutput(out))
     }
     pipeline.outputNode = out
     api.pipeline = pipeline
