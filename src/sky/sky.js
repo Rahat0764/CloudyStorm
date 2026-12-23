@@ -77,7 +77,7 @@ export async function createSkySystem({ scene, renderer, camera, quality }) {
   })()
 
   const flashNode = vec3(0.75, 0.85, 1.0).mul(uLightning.mul(1.8))
-  skyMesh.material.colorNode = baseSkyNode.rgb.mul(float(0.34).sub(uNight.mul(0.22))).add(nightNode).add(flashNode)
+  skyMesh.material.colorNode = baseSkyNode.rgb.mul(float(0.2).sub(uNight.mul(0.08))).add(nightNode).add(flashNode)
 
   // ---------------- 3D Spherical Moon & Sun Corona ----------------
   const celestialGroup = new THREE.Group()

@@ -278,7 +278,7 @@ async function boot() {
       )
       camera.position.lerp(desiredCam, 1 - Math.exp(-dt * 4))
       // aim left of the plane so it sits in the right half, clear of the menu panel
-      const sideOff = 6.0 * Math.min(1, camera.aspect)
+      const sideOff = camera.aspect < 0.7 ? -3.2 : 6.0 * Math.min(1, camera.aspect)
       camera.lookAt(flight.pos.x - Math.cos(a) * sideOff, flight.pos.y + 0.8, flight.pos.z + Math.sin(a) * sideOff)
       return
     }
