@@ -28,6 +28,7 @@ export async function createSkySystem({ scene, renderer, camera, quality }) {
   const skyMesh = new SkyMesh()
   skyMesh.scale.setScalar(48000)
   skyMesh.frustumCulled = false
+  skyMesh.material.fog = false
   scene.add(skyMesh)
 
   const uNight = uniform(0)
