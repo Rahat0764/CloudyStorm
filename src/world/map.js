@@ -246,7 +246,7 @@ function hash2(ix, iz) {
   h = Math.imul(h ^ (h >>> 13), 1274126177)
   return ((h ^ (h >>> 16)) >>> 0) / 4294967296
 }
-export const VILLAGE_CELL = 2300
+export const VILLAGE_CELL = 1500
 export function villageAt(ix, iz) {
   const r = hash2(ix, iz)
   const x = (ix + 0.2 + 0.6 * hash2(ix + 9, iz)) * VILLAGE_CELL
@@ -268,7 +268,7 @@ export function villages() {
     if (R.hills > 0.25 || R.sund > 0.2 || R.haor > 0.6 || R.north > 0.1 || R.westSea > 0.1) continue
     if (Math.abs(v.x - riverX(v.z)) < riverHalfWidth(v.z) + 420) continue
     if (R.kaptai > 0.05 || R.tea > 0.5) continue
-    if (airportMask(v.x, v.z) > 0 || Math.hypot(v.x - AIRPORT.x, v.z - AIRPORT.z) < 2200) continue
+    if (airportMask(v.x, v.z) > 0 || Math.hypot(v.x - AIRPORT.x, v.z - AIRPORT.z) < 1300) continue
     if (v.z > coastZ(v.x) - 700) continue
     VILLAGES.push(v)
   }

@@ -17,7 +17,7 @@ export const AIRCRAFT_PROFILES = {
     mass: 1120, S: 16.2, b: 11.0, c: 1.47, e: 0.84, cd0: 0.0195,
     Ix: 1320, Iy: 1880, Iz: 2720,
     // Upgraded high-output turboprop: fast cross-map cruise + strong boost!
-    thrust: 13800, boost: 26000, power: 1.12e6, boostPower: 2.38e6,
+    thrust: 9800, boost: 17000, power: 0.62e6, boostPower: 1.15e6,
     vSafeBase: 31.0, restPitch: 0.16,
     gear: [
       { p: new V(-0.996, -1.5, -0.81), k: 48000, d: 6200, main: true },

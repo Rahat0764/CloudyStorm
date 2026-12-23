@@ -225,7 +225,7 @@ export function createStructures({ scene }) {
   const rnd = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296 }
 
   for (const v of vList) {
-    const count = 12 + ((rnd() * 14) | 0)
+    const count = 22 + ((rnd() * 20) | 0)
     for (let i = 0; i < count; i++) {
       const a = rnd() * Math.PI * 2
       const r = 18 + Math.sqrt(rnd()) * (v.r * 0.92)
@@ -233,9 +233,9 @@ export function createStructures({ scene }) {
       const hz = v.z + Math.sin(a) * r
       const hy = height(hx, hz)
       if (hy < 1.3) continue
-      const w = 5.5 + rnd() * 5.5
-      const d = 4.2 + rnd() * 3.8
-      const h = 3.0 + rnd() * 1.8
+      const w = 7.5 + rnd() * 7
+      const d = 5.8 + rnd() * 5
+      const h = 4.0 + rnd() * 2.4
       const yaw = a + (rnd() - 0.5) * 1.2
       const tint = rnd()
       houseWalls.push({ x: hx, y: hy, z: hz, w, h, d, yaw, tint })
