@@ -391,8 +391,8 @@ export async function createSkySystem({ scene, renderer, camera, quality }) {
     skyMesh.mieDirectionalG.value = 0.82 - overcast * 0.22
     skyMesh.sunSize.value = 1.25 + twilight * 0.55
     skyMesh.showSunDisc.value = sunY > -0.04 ? 1 - overcast * 0.85 : 0
-    skyMesh.cloudCoverage.value = THREE.MathUtils.clamp(0.1 + overcast * 0.56, 0.05, 0.94)
-    skyMesh.cloudDensity.value = THREE.MathUtils.clamp(0.17 + overcast * 0.50, 0.1, 0.92)
+    skyMesh.cloudCoverage.value = THREE.MathUtils.clamp(0.24 + overcast * 0.56, 0.12, 0.94)
+    skyMesh.cloudDensity.value = THREE.MathUtils.clamp(0.32 + overcast * 0.50, 0.18, 0.92)
 
     // Position 3D Moon, Moon Halo & Sun Corona relative to camera
     const skyDist = 21000

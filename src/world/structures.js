@@ -233,9 +233,9 @@ export function createStructures({ scene }) {
       const hz = v.z + Math.sin(a) * r
       const hy = height(hx, hz)
       if (hy < 1.3) continue
-      const w = 7.5 + rnd() * 7
-      const d = 5.8 + rnd() * 5
-      const h = 4.0 + rnd() * 2.4
+      const w = 13 + rnd() * 11
+      const d = 10 + rnd() * 8
+      const h = 6.5 + rnd() * 3.5
       const yaw = a + (rnd() - 0.5) * 1.2
       const tint = rnd()
       houseWalls.push({ x: hx, y: hy, z: hz, w, h, d, yaw, tint })
