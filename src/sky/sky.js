@@ -66,11 +66,11 @@ export async function createSkySystem({ scene, renderer, camera, quality }) {
     const h2 = fract(sin(dot(cell, vec3(269.5, 183.3, 246.1))).mul(29431.8137))
     const jitter = vec3(h1.sub(0.5), h2.sub(0.5), fract(h1.add(h2)).sub(0.5)).mul(0.55)
     const d = length(f.sub(jitter))
-    const bright = smoothstep(0.972, 0.9995, h1)
+    const bright = smoothstep(0.95, 0.9995, h1)
     const twinkle = sin(uTime.mul(2.3).add(h2.mul(40.0))).mul(0.22).add(0.78)
     const star = smoothstep(0.16, 0.015, d).mul(bright).mul(twinkle).mul(smoothstep(0.02, 0.22, up))
     const starTint = mix(vec3(0.72, 0.84, 1.0), vec3(1.0, 0.93, 0.80), h2)
-    nightCol = nightCol.add(starTint.mul(star.mul(2.6)))
+    nightCol = nightCol.add(starTint.mul(star.mul(3.8)))
 
     const cloudVeil = float(1.0).sub(uOvercast.mul(0.75))
     return nightCol.mul(uNight).mul(cloudVeil)
@@ -134,7 +134,7 @@ export async function createSkySystem({ scene, renderer, camera, quality }) {
     const p = uv().sub(0.5).mul(2.0)
     const r = length(p)
     const core = smoothstep(0.085, 0.02, r).mul(2.8)
-    const corona = pow(clamp(float(1.0).sub(r), 0.0, 1.0), 4.2).mul(0.75)
+    const corona = pow(clamp(float(1.0).sub(r), 0.0, 1.0), 4.2).mul(0.32)
     // subtle 6-ray aperture star
     const ang = sin(atan(p.y, p.x).mul(6.0)).mul(0.5).add(0.5)
     const rays = pow(ang, 10.0).mul(pow(clamp(float(1.0).sub(r), 0.0, 1.0), 2.4)).mul(0.22)
@@ -386,12 +386,12 @@ export async function createSkySystem({ scene, renderer, camera, quality }) {
     skyMesh.position.copy(camera.position)
     skyMesh.sunPosition.value.copy(sunDir)
     skyMesh.rayleigh.value = THREE.MathUtils.lerp(2.1, 2.6, twilight) * (1 - overcast * 0.45)
-    skyMesh.mieCoefficient.value = 0.0045 + twilight * 0.012 + overcast * 0.018
+    skyMesh.mieCoefficient.value = 0.0016 + twilight * 0.01 + overcast * 0.016
     skyMesh.mieDirectionalG.value = 0.82 - overcast * 0.22
     skyMesh.sunSize.value = 1.25 + twilight * 0.55
     skyMesh.showSunDisc.value = sunY > -0.04 ? 1 - overcast * 0.85 : 0
-    skyMesh.cloudCoverage.value = THREE.MathUtils.clamp(0.16 + overcast * 0.56, 0.08, 0.94)
-    skyMesh.cloudDensity.value = THREE.MathUtils.clamp(0.36 + overcast * 0.50, 0.2, 0.92)
+    skyMesh.cloudCoverage.value = THREE.MathUtils.clamp(0.1 + overcast * 0.56, 0.05, 0.94)
+    skyMesh.cloudDensity.value = THREE.MathUtils.clamp(0.27 + overcast * 0.50, 0.16, 0.92)
 
     // Position 3D Moon, Moon Halo & Sun Corona relative to camera
     const skyDist = 21000
@@ -420,7 +420,7 @@ export async function createSkySystem({ scene, renderer, camera, quality }) {
     if (nightFactor > 0.65) {
       // Radiant Bangladeshi Jochna moonlight
       dirLight.color.setRGB(0.74, 0.85, 1.0)
-      dirLight.intensity = (1.15 + lightningVal * 2.5) * (1 - overcast * 0.45)
+      dirLight.intensity = (0.55 + lightningVal * 2.5) * (1 - overcast * 0.45)
     } else {
       dirLight.color.copy(uSunColor.value)
       dirLight.intensity = (0.55 + 3.15 * dayFactor + 1.1 * twilight) * (1 - overcast * 0.58) + lightningVal * 2.8
@@ -441,8 +441,8 @@ export async function createSkySystem({ scene, renderer, camera, quality }) {
 
     hemiLight.color.copy(fog.color).offsetHSL(0, 0.06, 0.12)
     hemiLight.groundColor.setRGB(0.22, 0.28, 0.18).lerp(new THREE.Color(0.06, 0.09, 0.14), nightFactor)
-    hemiLight.intensity = THREE.MathUtils.lerp(0.95, 0.48, nightFactor) + overcast * 0.25
-    scene.environmentIntensity = THREE.MathUtils.lerp(0.9, 0.38, nightFactor)
+    hemiLight.intensity = THREE.MathUtils.lerp(0.95, 0.2, nightFactor) + overcast * 0.25
+    scene.environmentIntensity = THREE.MathUtils.lerp(0.9, 0.14, nightFactor)
 
     // Cloud sea shading & slow drift wrap around camera
     uCloudTop.value.setRGB(1, 0.98, 0.95)
@@ -479,7 +479,7 @@ export async function createSkySystem({ scene, renderer, camera, quality }) {
 
     // Exposure & bloom strength adaptation
     if (rendererApi) {
-      const exp = THREE.MathUtils.lerp(0.6, 1.15, nightFactor)
+      const exp = THREE.MathUtils.lerp(0.5, 0.95, nightFactor)
       rendererApi.exposure.value = exp
       renderer.toneMappingExposure = exp
       rendererApi.bloomStrength.value = THREE.MathUtils.lerp(0.16, 0.28, nightFactor) + twilight * 0.08
