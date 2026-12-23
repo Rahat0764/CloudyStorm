@@ -2,8 +2,8 @@
 // riveted panel bump map, NACA-2412 airfoil wings, articulated flaps/ailerons/
 // elevators/rudder/yoke/tailwheel, glass-cockpit interior, 3-blade scimitar prop
 // with motion-blur disc, aviation wingtip nav lights & wingtip vortices (headlights removed).
-import * as T from 'three'
-import {batchStaticMeshes} from './batch.js'
+import * as T from 'three/webgpu'
+import {batchStaticMeshes} from '../core/batch.js'
 const V=T.Vector3,{sin,cos,PI,abs,max,min,sqrt,pow,sign}=Math,tau=PI*2
 const clamp=(x,a=0,b=1)=>max(a,min(b,x))
 

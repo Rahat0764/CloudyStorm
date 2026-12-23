@@ -2,8 +2,8 @@
 // Material & castShadow flag into a single indexed/merged BufferGeometry per material.
 // Preserves negative-scale (mirrored wing) winding order & normals with 0% visual change,
 // eliminating over 1,200 redundant WebGL draw calls & CPU matrix traversals per frame!
-import * as T from 'three'
-import {mergeGeometries} from 'three/examples/jsm/utils/BufferGeometryUtils.js'
+import * as T from 'three/webgpu'
+import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js'
 
 const invRoot=new T.Matrix4()
 const relMat=new T.Matrix4()
