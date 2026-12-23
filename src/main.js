@@ -254,6 +254,7 @@ async function boot() {
   window.addEventListener('resize', () => rendererApi.resize(camera))
 
   // ---------------- Camera Tracking ----------------
+  camera.position.set(AIRPORT.runway.x, AIRPORT.elev + 6, AIRPORT.runway.z + 1137)
   const camPosSmooth = new THREE.Vector3(AIRPORT.x, 45, AIRPORT.z + 1150)
   const camLookSmooth = new THREE.Vector3(AIRPORT.x, 12, AIRPORT.z + 1080)
   const desiredCam = new THREE.Vector3()

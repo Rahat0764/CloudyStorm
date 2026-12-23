@@ -479,7 +479,7 @@ export async function createSkySystem({ scene, renderer, camera, quality }) {
 
     // Exposure & bloom strength adaptation
     if (rendererApi) {
-      const exp = THREE.MathUtils.lerp(0.86, 1.2, nightFactor)
+      const exp = THREE.MathUtils.lerp(0.6, 1.15, nightFactor)
       rendererApi.exposure.value = exp
       renderer.toneMappingExposure = exp
       rendererApi.bloomStrength.value = THREE.MathUtils.lerp(0.16, 0.28, nightFactor) + twilight * 0.08

@@ -670,6 +670,6 @@ export function buildAircraft(scene,craft){
  return {
   prop,beacon,animate,spawnTouchdownSmoke,
   setCockpit(on){glass.opacity=on?.11:.28},
-  cockpitEye:new V(-.21,.78,-.34), // Pilot's eye position inside cabin above glare shield!
+  cockpitEye:new V(-.21,1.02,-.52), // Pilot's eye position inside cabin above glare shield!
  }
 }
