@@ -386,7 +386,7 @@ export async function createSkySystem({ scene, renderer, camera, quality }) {
     // Update SkyMesh parameters
     skyMesh.position.copy(camera.position)
     skyMesh.sunPosition.value.copy(sunDir)
-    skyMesh.rayleigh.value = THREE.MathUtils.lerp(3.4, 3.0, twilight) * (1 - overcast * 0.45)
+    skyMesh.rayleigh.value = THREE.MathUtils.lerp(1.7, 2.8, twilight) * (1 - overcast * 0.45)
     skyMesh.mieCoefficient.value = 0.0016 + twilight * 0.01 + overcast * 0.016
     skyMesh.mieDirectionalG.value = 0.82 - overcast * 0.22
     skyMesh.sunSize.value = 1.25 + twilight * 0.55

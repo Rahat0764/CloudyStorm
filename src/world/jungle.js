@@ -15,7 +15,7 @@ import {
   Fn, uniform, attribute, texture, uv, positionLocal, positionWorld, normalLocal,
   cameraPosition, vec3, float, mix, sin, cos, smoothstep, clamp, dot, max, pow, normalize,
 } from 'three/tsl'
-import { height, vegetation } from './map.js'
+import { height, vegetation, airportMask } from './map.js'
 import { loadTexture, assetUrl } from '../core/textures.js'
 
 // Build a cupped 3D crossed-rosette of photo-scanned leaf-spray cards with spherized normals!
@@ -418,7 +418,7 @@ export async function createJungle({ scene, quality, sky }) {
         const wx = (ix + r1) * cell
         const wz = (iz + r2) * cell
         const wy = height(wx, wz)
-        if (wy < 0.25) continue
+        if (wy < 0.6 || airportMask(wx, wz) > 0.01) continue
 
         const veg = vegetation(wx, wz, wy)
         const totalDensity = Math.max(0.34, veg.mangrove * 1.35, veg.jungle * 1.28, veg.palm * 0.95, veg.bamboo * 0.9, veg.tea * 0.85)

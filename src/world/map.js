@@ -88,7 +88,7 @@ export const AIRPORT = {
   runway: { x: 2600, z: -3600, width: 60, length: 2800 },
   apron: { x: 2780, z: -3600, w: 260, l: 900 },
 }
-function airportMask(x, z) {
+export function airportMask(x, z) {
   const dx = Math.abs(x - (AIRPORT.x + 90)) - 300
   const dz = Math.abs(z - AIRPORT.z) - 1600
   const d = Math.hypot(Math.max(dx, 0), Math.max(dz, 0)) + Math.min(Math.max(dx, dz), 0)
