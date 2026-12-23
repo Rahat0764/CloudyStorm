@@ -271,12 +271,13 @@ async function boot() {
       // Scenic cinematic menu orbit showcasing airport, jungle, ocean horizon & plane
       const a = time * 0.14
       desiredCam.set(
-        flight.pos.x + Math.sin(a) * 19,
-        flight.pos.y + 4.8 + Math.sin(a * 0.7) * 1.4,
-        flight.pos.z + Math.cos(a) * 19,
+        flight.pos.x + Math.sin(a) * 17,
+        flight.pos.y + 4.2 + Math.sin(a * 0.7) * 1.2,
+        flight.pos.z + Math.cos(a) * 17,
       )
       camera.position.lerp(desiredCam, 1 - Math.exp(-dt * 4))
-      camera.lookAt(flight.pos.x, flight.pos.y + 0.8, flight.pos.z)
+      // aim left of the plane so it sits in the right half, clear of the menu panel
+      camera.lookAt(flight.pos.x - Math.cos(a) * 7.5, flight.pos.y + 0.8, flight.pos.z + Math.sin(a) * 7.5)
       return
     }
 

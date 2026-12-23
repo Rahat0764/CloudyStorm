@@ -385,12 +385,12 @@ export async function createSkySystem({ scene, renderer, camera, quality }) {
     // Update SkyMesh parameters
     skyMesh.position.copy(camera.position)
     skyMesh.sunPosition.value.copy(sunDir)
-    skyMesh.rayleigh.value = THREE.MathUtils.lerp(1.35, 2.3, twilight) * (1 - overcast * 0.45)
+    skyMesh.rayleigh.value = THREE.MathUtils.lerp(2.1, 2.6, twilight) * (1 - overcast * 0.45)
     skyMesh.mieCoefficient.value = 0.0045 + twilight * 0.012 + overcast * 0.018
     skyMesh.mieDirectionalG.value = 0.82 - overcast * 0.22
     skyMesh.sunSize.value = 1.25 + twilight * 0.55
     skyMesh.showSunDisc.value = sunY > -0.04 ? 1 - overcast * 0.85 : 0
-    skyMesh.cloudCoverage.value = THREE.MathUtils.clamp(0.32 + overcast * 0.56, 0.15, 0.94)
+    skyMesh.cloudCoverage.value = THREE.MathUtils.clamp(0.16 + overcast * 0.56, 0.08, 0.94)
     skyMesh.cloudDensity.value = THREE.MathUtils.clamp(0.36 + overcast * 0.50, 0.2, 0.92)
 
     // Position 3D Moon, Moon Halo & Sun Corona relative to camera
@@ -479,7 +479,7 @@ export async function createSkySystem({ scene, renderer, camera, quality }) {
 
     // Exposure & bloom strength adaptation
     if (rendererApi) {
-      const exp = THREE.MathUtils.lerp(1.02, 1.28, nightFactor)
+      const exp = THREE.MathUtils.lerp(0.86, 1.2, nightFactor)
       rendererApi.exposure.value = exp
       renderer.toneMappingExposure = exp
       rendererApi.bloomStrength.value = THREE.MathUtils.lerp(0.16, 0.28, nightFactor) + twilight * 0.08

@@ -55,10 +55,10 @@ export async function createTerrain({ scene, quality, onProgress }) {
     const micro = mx_fractal_noise_float(vec3(wp.div(60.0), 1.0), 2, 2.0, 0.5).mul(0.5).add(0.5)
 
     const cSand = sample(diff, 0).rgb
-    const cGrass = sample(diff, 1).rgb.mul(mix(vec3(0.78, 0.95, 0.62), vec3(1.05, 1.08, 0.8), macro))
+    const cGrass = sample(diff, 1).rgb.mul(mix(vec3(0.42, 1.12, 0.34), vec3(0.62, 1.22, 0.42), macro))
     const cMud = sample(diff, 2).rgb.mul(0.85)
     const cRock = sample(diff, 3).rgb
-    const cForest = sample(diff, 4).rgb.mul(vec3(0.75, 0.9, 0.62))
+    const cForest = sample(diff, 4).rgb.mul(vec3(0.4, 0.95, 0.38))
     const cSnow = sample(diff, 5).rgb
 
     // Paddy fields: plots with bunds, varied crop stage, some flooded
