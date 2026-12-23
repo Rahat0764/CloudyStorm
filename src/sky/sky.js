@@ -77,7 +77,7 @@ export async function createSkySystem({ scene, renderer, camera, quality }) {
   })()
 
   const flashNode = vec3(0.75, 0.85, 1.0).mul(uLightning.mul(1.8))
-  skyMesh.material.colorNode = baseSkyNode.rgb.mul(float(1.0).sub(uNight.mul(0.88))).add(nightNode).add(flashNode)
+  skyMesh.material.colorNode = baseSkyNode.rgb.mul(float(0.34).sub(uNight.mul(0.22))).add(nightNode).add(flashNode)
 
   // ---------------- 3D Spherical Moon & Sun Corona ----------------
   const celestialGroup = new THREE.Group()
@@ -420,7 +420,7 @@ export async function createSkySystem({ scene, renderer, camera, quality }) {
     if (nightFactor > 0.65) {
       // Radiant Bangladeshi Jochna moonlight
       dirLight.color.setRGB(0.74, 0.85, 1.0)
-      dirLight.intensity = (0.55 + lightningVal * 2.5) * (1 - overcast * 0.45)
+      dirLight.intensity = (0.34 + lightningVal * 2.5) * (1 - overcast * 0.45)
     } else {
       dirLight.color.copy(uSunColor.value)
       dirLight.intensity = (0.55 + 3.15 * dayFactor + 1.1 * twilight) * (1 - overcast * 0.58) + lightningVal * 2.8
@@ -441,17 +441,17 @@ export async function createSkySystem({ scene, renderer, camera, quality }) {
 
     hemiLight.color.copy(fog.color).offsetHSL(0, 0.06, 0.12)
     hemiLight.groundColor.setRGB(0.22, 0.28, 0.18).lerp(new THREE.Color(0.06, 0.09, 0.14), nightFactor)
-    hemiLight.intensity = THREE.MathUtils.lerp(0.95, 0.2, nightFactor) + overcast * 0.25
+    hemiLight.intensity = THREE.MathUtils.lerp(0.95, 0.12, nightFactor) + overcast * 0.25
     scene.environmentIntensity = THREE.MathUtils.lerp(0.9, 0.14, nightFactor)
 
     // Cloud sea shading & slow drift wrap around camera
     uCloudTop.value.setRGB(1, 0.98, 0.95)
       .lerp(new THREE.Color(1.0, 0.65, 0.42), twilight * 0.8)
-      .lerp(new THREE.Color(0.42, 0.52, 0.70), nightFactor)
+      .lerp(new THREE.Color(0.16, 0.21, 0.32), nightFactor)
       .lerp(new THREE.Color(0.46, 0.50, 0.56), overcast * 0.7)
     uCloudBase.value.setRGB(0.55, 0.64, 0.76)
       .lerp(new THREE.Color(0.38, 0.26, 0.32), twilight * 0.75)
-      .lerp(new THREE.Color(0.14, 0.19, 0.29), nightFactor)
+      .lerp(new THREE.Color(0.05, 0.07, 0.12), nightFactor)
       .lerp(new THREE.Color(0.19, 0.22, 0.27), overcast * 0.85)
     uCloudAlpha.value = THREE.MathUtils.clamp(0.56 + overcast * 0.34, 0.45, 0.92)
 
