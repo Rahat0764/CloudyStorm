@@ -1,40 +1,29 @@
-# CloudyStorm · Alpine Passage
+# CloudyStorm v2 — Bengal Delta & Bay of Bengal Flight Simulator
 
-A self-contained WebGL 2 procedural alpine flight simulator built with Three.js (`0.170.0`). Cross eight golden valley rings, practice precision PAPI approaches in **Landing** mode, or select **Free flight** to explore an endless alpine valley with mixed forests, lakeshore airport, villages, two-way highway traffic, wind turbines, sailboats, and ray-marched volumetric clouds above a cloud-sea deck near 2,480 m.
-
-**Never-Crash Landing Guardian:** Every descent—on the paved lakeshore runway, mountain meadows, sloped hillsides, or amphibious hydroplaning across the clear alpine lake—becomes a survivable, graded landing. Deliberate steep nose-down dives into the lake transition smoothly into underwater exploration among schools of fish.
-
-[Download the standalone game](https://github.com/Rahat0764/CloudyStorm/raw/refs/heads/main/index.html) and open `index.html` directly in any WebGL 2 browser—zero network requests or external image/audio files are used at runtime.
-
-| Action | Keyboard | Touch | Standard Gamepad |
-|---|---|---|---|
-| Climb / descend | `W` / `S` | Left stick vertical | Left stick vertical |
-| Bank left / right | `A` / `D` or `←` / `→` | Left stick horizontal | Left stick horizontal |
-| Fast flat turn (wings-level, zero skid) | `Q` / `E` | `◀` `▶` | `L1` / `R1` (`LB` / `RB`) |
-| Free-look camera orbit | Drag sky (`R` reset) | Drag open sky | Right stick |
-| Elevator trim (Assist Off) | `Z` / `X` | — | — |
-| Flight Assist toggle | `T` | Menu `Assist` button | — |
-| Throttle | `↑` / `↓` | Right throttle slider | `RT` / `LT` |
-| Turbo Boost | `Shift` | `BOOST` button | `RB` |
-| Flaps (32° STOL Fowler) | `G` | `FLAP` button | `X` |
-| Wheel / airbrake | `B` | `BRAKE` button | `LB` |
-| Camera (Chase / 3D Cockpit / Wide / Wing-Strut) | `C` | `◉` button | `Y` |
-| Clean view (hide HUD) | `H` | `◌` or double-tap sky | — |
-| Start / pause | `Space`, `P`, or `Enter` | `Ⅱ` / `Resume` | `A` or `Start` |
-| Fullscreen | `F` | `⛶` button | — |
+Realistic WebGPU + WebGL2-fallback 3D browser flight simulator set across an organized, hand-crafted **Bangladesh** world—powered by Three.js (`r188` TSL Node Materials), **83 MB of 2K CC0 PBR textures, 2K HDRI & 3D glTF models**, Web Worker quadtree terrain streaming, Gerstner ocean physics, dense multi-layer jungles, Boids wildlife, and dual selectable aircraft.
 
 ## Highlights
 
-- **Bespoke Procedural STOL Bush Aircraft (`src/aircraft.js`):** Clearcoat PBR livery with riveted aluminium panel bump textures, NACA-2412 cambered wings with drooped Hoerner STOL tips, articulated Fowler flaps, ailerons, elevators, rudder, steerable tailwheel, 3-blade scimitar propeller with motion-blur disc, full 3D glass-cockpit interior with live-moving yokes & throttle, aviation xenon strobes, night landing beam, wingtip condensation vortices, and touchdown tyre smoke.
-- **Organic Alpine Forests (`src/scenery.js`):** Multi-crown broadleaf oaks, 7-tier drooping alpine spruces, spiraling Lombardy poplars, and root-flared forked trunks with wind sway, backlit solar leaf translucency, and fissured mossy bark.
-- **HDR Graphics & Atmosphere (`src/post.js`, `src/main.js`, `src/daycycle.js`):** Multisampled linear HDR pipeline with dual-stage bloom, screen-space crepuscular sun god-rays, real-time dynamic PMREM sky/ground reflections, micro-normal stratified rock & biome roughness terrain shader, height-layered valley mist, and Schlick-Fresnel lake water with aircraft downwash ripples.
-- **Living Lakeshore Airport & World (`src/world.js`):** Textured touchdown-skid runway `36/18`, paved apron & taxiways, live 4-light PAPI glideslope boxes, sequential "rabbit" approach strobes, ATC control tower with rotating beacon & radar, arched hangars, animated segmented windsock, two-way highway traffic with night headlights/taillights, and lake sailboats.
-- **Vector Aviation HUD & Multi-Layer Audio (`src/hud.js`, `src/audio.js`):** Pitch ladder, bank roll scale, live velocity flight-path vector (`—○—`), ILS localizer/glideslope diamonds, heading-up navigation radar minimap, and procedural WebAudio 4-cylinder boxer engine, blade-pass thrum, aerodynamic buffet, and tyre chirp synthesis.
+- **WebGPU-First + Automatic WebGL2 Fallback (`src/core/renderer.js`, `src/core/quality.js`):** Unified Three.js Shading Language (TSL) materials, ACES Filmic HDR pipeline (Bloom + FXAA), Cascaded Shadow Maps (`CSMShadowNode`), 2K Poly Haven HDRI environment IBL, and an automatic **Quality Manager** (`Low / Medium / High / Ultra`) with dynamic resolution scaling across phones and desktop GPUs.
+- **Organized Bangladesh World (`src/world/map.js`, `src/world/terrain.js`, `src/world/structures.js`):**
+  - **Bay of Bengal** open ocean & **Cox's Bazar** breaking surf beach
+  - **Sundarbans Mangrove Forest** with labyrinthine tidal khals, Sundari stilt roots & breathing pneumatophores (*শ্বাসমূল*)
+  - **Meghna River & Tributaries** with sand chars, double-deck passenger launches & wooden *Nouka* country boats
+  - **Chittagong Hill Tracts** (`650 m+` ridges) & flooded **Kaptai Lake** islands
+  - **Sylhet Tea Gardens**, **Haor Wetlands**, **Delta Paddy Fields & Tin-Roofed Villages**, and **CloudyStorm International Airport** (Runway `36/18`, PAPI glideslope, sequential rabbit strobes, terminal, ATC tower & hangars)
+- **Realistic Gerstner Ocean & Underwater Ecosystem (`src/water/ocean.js`, `src/water/underwater.js`):** Shared CPU/GPU multi-directional Gerstner swells for true multi-point amphibious wave buoyancy, Beer-Lambert bathymetry color absorption, shoreline surf foam, dynamic aircraft wake/propwash, underwater god-ray shafts, swaying kelp forests, seagrass meadows, staghorn coral reefs, Boids schools of real glTF **Barramundi (*Bhetki*)** & **Hilsa (*Ilish*)** fish, arcing **Dolphins (*Shushuk*)**, **Sea Turtles**, and **Jellyfish**.
+- **Dense Multi-Layer Jungle & Living Fauna (`src/world/jungle.js`, `src/fauna/wildlife.js`):** 2K photo-scanned bark trunks, 1K RGBA photo-scanned tropical leaf-bough spray crowns with backlit sun translucency, scanned 3D `fern_02` & `calathea` forest-floor undergrowth, far-distance canopy carpet, 3D Boids flocks of animated glTF **Storks (*Bok*)**, **Flamingos**, and **Parrots (*Tia*)**, plus **Royal Bengal Tigers**, **Chital Spotted Deer**, **Saltwater Crocodiles**, **Swimming Ducks**, **Golden Jackals/Foxes**, **Horses**, and **Village Cattle**.
+- **Dual High-Speed Aircraft (`src/sim/physics.js`, `src/vehicles/bushplane.js`, `src/vehicles/jet.js`):**
+  1. **Turbo-STOL Amphibious Bush Plane (`S2-CS1`)** — upgraded high-output cruise & `650+ km/h` supercharged boost with effortless water & short-field landings.
+  2. **Bengal Delta Fast Jet (`S2-FJ7`)** — delta-canard tactical/aerobatic jet with retractable gear, Mach-diamond afterburner plume, wingtip G-vapour trails & `1,250–1,700+ km/h` supersonic boost.
+- **Customizable Touch, Gyro, Haptics, Controller & Keyboard (`src/input/controls.js`):** Multi-touch virtual joystick + throttle slider, phone tilt (**Gyroscope**) steering with one-tap calibration, **Haptic vibration** feedback, live `<dialog>` button size/position/opacity/hand-swap customizer, PlayStation/Xbox gamepad support (with `L1/R1` zero-skid flat turn), and keyboard/mouse flight.
 
 ## Development
 
 ```bash
 npm install
-npm test        # Runs headless 6-DoF never-crash & amphibious guardian verification
-npm run build   # Bundles src/main.js + Three.js into standalone index.html
+npm run fetch-assets   # Downloads/updates CC0 2K PBR textures, HDRI & glTF models into public/assets
+npm test               # Runs headless 6-DoF physics, jet speed, wave buoyancy & Bengal biome tests
+npm run dev            # Starts local Vite dev server
+npm run build          # Builds production bundle into dist/
 ```

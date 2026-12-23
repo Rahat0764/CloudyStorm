@@ -2,7 +2,7 @@
 // - Online: fast 900ms-raced network-first HTML navigation so new deploys load on the very first visit.
 // - Offline / slow network: instant local Cache Storage fallback with zero network dependency.
 // - Auto-upgrades any stale v2/v3/v4 tabs automatically on activate.
-const CACHE='cloudystorm-pwa-v8'
+const CACHE='cloudystorm-pwa-v13'
 const ASSETS=['./','./index.html','./manifest.webmanifest']
 
 self.addEventListener('install',e=>{
