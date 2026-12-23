@@ -386,7 +386,7 @@ export async function createSkySystem({ scene, renderer, camera, quality }) {
     // Update SkyMesh parameters
     skyMesh.position.copy(camera.position)
     skyMesh.sunPosition.value.copy(sunDir)
-    skyMesh.rayleigh.value = THREE.MathUtils.lerp(2.1, 2.6, twilight) * (1 - overcast * 0.45)
+    skyMesh.rayleigh.value = THREE.MathUtils.lerp(3.4, 3.0, twilight) * (1 - overcast * 0.45)
     skyMesh.mieCoefficient.value = 0.0016 + twilight * 0.01 + overcast * 0.016
     skyMesh.mieDirectionalG.value = 0.82 - overcast * 0.22
     skyMesh.sunSize.value = 1.25 + twilight * 0.55
@@ -429,8 +429,8 @@ export async function createSkySystem({ scene, renderer, camera, quality }) {
 
     // Hemisphere fill + Aerial Fog color
     const dayFog = new THREE.Color().setRGB(
-      THREE.MathUtils.lerp(0.82, 0.42, THREE.MathUtils.smoothstep(sunY, 0.02, 0.35)),
-      THREE.MathUtils.lerp(0.52, 0.66, THREE.MathUtils.smoothstep(sunY, 0.0, 0.35)),
+      THREE.MathUtils.lerp(0.82, 0.3, THREE.MathUtils.smoothstep(sunY, 0.02, 0.35)),
+      THREE.MathUtils.lerp(0.52, 0.56, THREE.MathUtils.smoothstep(sunY, 0.0, 0.35)),
       THREE.MathUtils.lerp(0.46, 0.93, THREE.MathUtils.smoothstep(sunY, 0.0, 0.35)),
     )
     const nightFog = new THREE.Color(0.055, 0.095, 0.165)
@@ -442,8 +442,8 @@ export async function createSkySystem({ scene, renderer, camera, quality }) {
 
     hemiLight.color.copy(fog.color).offsetHSL(0, 0.06, 0.12)
     hemiLight.groundColor.setRGB(0.22, 0.28, 0.18).lerp(new THREE.Color(0.06, 0.09, 0.14), nightFactor)
-    hemiLight.intensity = THREE.MathUtils.lerp(0.95, 0.12, nightFactor) + overcast * 0.25
-    scene.environmentIntensity = THREE.MathUtils.lerp(0.9, 0.14, nightFactor)
+    hemiLight.intensity = THREE.MathUtils.lerp(0.95, 0.07, nightFactor) + overcast * 0.25
+    scene.environmentIntensity = THREE.MathUtils.lerp(0.9, 0.07, nightFactor)
 
     // Cloud sea shading & slow drift wrap around camera
     uCloudTop.value.setRGB(1, 0.98, 0.95)

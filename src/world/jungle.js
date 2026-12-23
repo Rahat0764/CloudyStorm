@@ -421,7 +421,7 @@ export async function createJungle({ scene, quality, sky }) {
         if (wy < 0.25) continue
 
         const veg = vegetation(wx, wz, wy)
-        const totalDensity = Math.max(veg.mangrove * 1.35, veg.jungle * 1.28, veg.palm * 0.95, veg.bamboo * 0.9, veg.tea * 0.85)
+        const totalDensity = Math.max(0.34, veg.mangrove * 1.35, veg.jungle * 1.28, veg.palm * 0.95, veg.bamboo * 0.9, veg.tea * 0.85)
         const prob = ((h >>> 8) & 0xff) / 255
         if (prob > totalDensity) continue
 
@@ -430,7 +430,7 @@ export async function createJungle({ scene, quality, sky }) {
 
         const putTree = (pool, scaleMin, scaleSpan, ySink = -0.15) => {
           if (pool.i >= pool.maxN) return
-          const sc = scaleMin + r2 * scaleSpan
+          const sc = (scaleMin + r2 * scaleSpan) * 1.75
           dummy.position.set(wx, wy + ySink, wz)
           dummy.rotation.set((r1 - 0.5) * 0.06, yaw, (r2 - 0.5) * 0.06)
           dummy.scale.set(sc * (0.9 + r1 * 0.22), sc, sc * (0.9 + r2 * 0.22))
