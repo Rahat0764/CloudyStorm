@@ -1,20 +1,20 @@
 // Physically-based Gerstner ocean & Bengal river surface (shared CPU + GPU waves
 // for real aircraft/boat buoyancy), baked bathymetry depth/biome map, Cox's Bazar
-// breaking shoreline surf foam, Fresnel sky reflection, subsurface turquoise crest
-// scatter, dual-scrolling CC0 waternormals.jpg, and dynamic aircraft wake/propwash.
+// breaking shoreline surf foam, elevation-aware Fresnel sky reflection, subsurface
+// turquoise crest scatter, dual-scrolling CC0 waternormals.jpg, horizon aerial
+// perspective blend, and dynamic aircraft wake/propwash.
 import * as THREE from 'three/webgpu'
 import {
-  Fn, uniform, texture, positionLocal, positionWorld, normalWorld, cameraPosition,
-  cameraViewMatrix, vec2, vec3, vec4, float, mix, smoothstep, clamp, sin, cos,
-  dot, max, min, pow, normalize, length, mx_fractal_noise_float, frontFacing,
+  Fn, uniform, texture, positionLocal, positionWorld, cameraPosition,
+  vec2, vec3, float, mix, smoothstep, clamp, sin, cos, exp,
+  dot, max, pow, normalize, length, mx_fractal_noise_float, frontFacing, reflect,
 } from 'three/tsl'
 import { height, coastZ, riverX, riverHalfWidth } from '../world/map.js'
 import { loadTexture, assetUrl } from '../core/textures.js'
 
-const BATHY_EXT = 20480 // covers [-20480, 20480] m
+const BATHY_EXT = 20480
 const BATHY_N = 512
 
-// 4 Gerstner wave components: [dirX, dirZ, steepness, wavelength, speed]
 const WAVES = [
   [0.18, -0.984, 0.24, 92.0, 1.18],
   [-0.36, -0.933, 0.20, 51.0, 1.45],
@@ -32,8 +32,6 @@ function buildBathymetryTexture() {
       const h = height(x, z)
       const depth = Math.max(0, -h)
       const cz = coastZ(x)
-      // R: normalized depth (0..45m), G: ocean factor (1=open sea, 0=inland river/pond),
-      // B: river silt plume factor, A: Kaptai/clear lake factor
       const oceanFactor = THREE.MathUtils.clamp((z - (cz - 300)) / 1400, 0, 1)
       const westOcean = THREE.MathUtils.clamp((-14800 - x) / 2200, 0, 1)
       const isSea = Math.max(oceanFactor, westOcean)
@@ -61,10 +59,9 @@ export async function createOcean({ scene, quality, sky }) {
 
   const uTime = uniform(0)
   const uWaveScale = uniform(1.0)
-  const uWakePos = uniform(new THREE.Vector3(0, -100, 0)) // x, agl, z
-  const uWakeVel = uniform(new THREE.Vector3(0, 0, 0))    // vx, speed, vz
+  const uWakePos = uniform(new THREE.Vector3(0, -100, 0))
+  const uWakeVel = uniform(new THREE.Vector3(0, 0, 0))
 
-  // CPU wave sampler matching the GPU Gerstner displacement for true buoyancy!
   function waveAmpAt(x, z) {
     const cz = coastZ(x)
     const sea = Math.max(
@@ -88,15 +85,14 @@ export async function createOcean({ scene, quality, sky }) {
     return y
   }
 
-  // ---------------- TSL Gerstner Ocean Material ----------------
   const mat = new THREE.MeshBasicNodeMaterial({
     side: THREE.DoubleSide,
     transparent: true,
+    fog: false, // handled analytically below for true sky-horizon continuity
   })
 
   const bathyAt = (xz) => texture(bathyTex, xz.div(BATHY_EXT * 2).add(0.5))
 
-  // Vertex Gerstner displacement
   mat.positionNode = Fn(() => {
     const wp = positionWorld.xz
     const b = bathyAt(wp)
@@ -120,7 +116,6 @@ export async function createOcean({ scene, quality, sky }) {
     return positionLocal.add(vec3(dxSum, dySum, dzSum))
   })()
 
-  // Full physical water shading (Fresnel + Beer-Lambert absorption + surf foam + sun/moon glint + wake)
   mat.colorNode = Fn(() => {
     const wp = positionWorld.xz
     const b = bathyAt(wp)
@@ -129,7 +124,6 @@ export async function createOcean({ scene, quality, sky }) {
     const siltMask = b.b
     const lakeMask = b.a
 
-    // Analytic Gerstner wave slope + dual-scrolling CC0 micro-normal maps
     const dist = positionWorld.distance(cameraPosition)
     const lodFade = float(1.0).sub(smoothstep(2200.0, 7500.0, dist))
     const depthDamp = smoothstep(0.0, 3.8, depthM)
@@ -146,86 +140,93 @@ export async function createOcean({ scene, quality, sky }) {
       crest = crest.add(s.mul(0.25))
     }
 
-    // River current flows southward (+Z), ocean ripples drift shoreward (-Z)
     const flowZ = mix(float(-0.045), float(0.025), seaMask)
-    const uv1 = wp.div(26.0).add(vec2(uTime.mul(0.018), uTime.mul(flowZ)))
-    const uv2 = wp.div(9.5).sub(vec2(uTime.mul(0.024), uTime.mul(0.019)))
-    const uv3 = wp.div(115.0).add(vec2(uTime.mul(0.006), uTime.mul(-0.008)))
+    const uv1 = wp.div(25.0).add(vec2(uTime.mul(0.018), uTime.mul(flowZ)))
+    const uv2 = wp.div(8.8).sub(vec2(uTime.mul(0.024), uTime.mul(0.019)))
+    const uv3 = wp.div(110.0).add(vec2(uTime.mul(0.006), uTime.mul(-0.008)))
     const n1 = texture(waterNormalTex, uv1).xyz.mul(2.0).sub(1.0)
     const n2 = texture(waterNormalTex, uv2).xyz.mul(2.0).sub(1.0)
     const n3 = texture(waterNormalTex, uv3).xyz.mul(2.0).sub(1.0)
-    const microFade = float(1.0).sub(smoothstep(180.0, 4200.0, dist)).mul(0.65).add(0.22)
-    const mn = n1.add(n2.mul(0.75)).add(n3.mul(0.55)).mul(microFade.mul(0.36))
+    const microFade = float(1.0).sub(smoothstep(180.0, 4600.0, dist)).mul(0.68).add(0.20)
+    const mn = n1.add(n2.mul(0.8)).add(n3.mul(0.55)).mul(microFade.mul(0.40))
 
     const N = normalize(vec3(sx.add(mn.x), float(1.0), sz.add(mn.y)))
     const V = normalize(cameraPosition.sub(positionWorld))
     const lightDir = normalize(mix(sky.uSunDir, sky.uMoonDir, sky.uNight))
 
-    // Beer-Lambert depth & biome water body colors
-    const shallowSand = vec3(0.11, 0.44, 0.46)
-    const deepOcean = vec3(0.014, 0.085, 0.19)
-    const meghnaSilt = vec3(0.11, 0.24, 0.20)
-    const kaptaiEmerald = vec3(0.025, 0.20, 0.22)
+    // Rich Beer-Lambert depth & Bengal biome water colors
+    const shallowSand = vec3(0.08, 0.34, 0.36)
+    const deepOcean = vec3(0.008, 0.052, 0.125)
+    const meghnaSilt = vec3(0.085, 0.175, 0.145)
+    const kaptaiEmerald = vec3(0.016, 0.15, 0.17)
 
-    let bodyCol = mix(shallowSand, deepOcean, smoothstep(0.6, 18.0, depthM))
+    let bodyCol = mix(shallowSand, deepOcean, smoothstep(0.6, 16.0, depthM))
     bodyCol = mix(bodyCol, meghnaSilt, siltMask.mul(float(1.0).sub(seaMask.mul(0.55))))
-    bodyCol = mix(bodyCol, kaptaiEmerald, lakeMask.mul(0.85))
+    bodyCol = mix(bodyCol, kaptaiEmerald, lakeMask.mul(0.88))
 
     // Subsurface turquoise scattering through backlit ocean wave crests
-    const sss = pow(max(dot(V, lightDir.negate().add(vec3(0.0, 0.35, 0.0))), 0.0), 3.0)
+    const sss = pow(max(dot(V, lightDir.negate().add(vec3(0.0, 0.35, 0.0))), 0.0), 3.2)
       .mul(clamp(crest.add(0.35), 0.0, 1.0)).mul(seaMask)
-    bodyCol = bodyCol.add(vec3(0.04, 0.34, 0.36).mul(sss.mul(0.85)))
+    bodyCol = bodyCol.add(vec3(0.03, 0.26, 0.28).mul(sss.mul(0.82)))
 
-    // Schlick Fresnel sky reflection
+    // Elevation-aware Fresnel sky reflection (reflects warm horizon at grazing angles, deep cobalt at zenith!)
+    const R = reflect(V.negate(), N)
+    const rUp = clamp(R.y, 0.0, 1.0)
+    const zenithDay = vec3(0.11, 0.28, 0.56)
+    const horizonDay = sky.uFogColor.mul(0.96)
+    const sunGlow = pow(max(dot(R, lightDir), 0.0), 8.0).mul(0.38)
+    const skyReflDay = mix(horizonDay, zenithDay, pow(rUp, 0.55)).add(sky.uSunColor.mul(sunGlow))
+    const skyReflNight = mix(vec3(0.04, 0.075, 0.14), vec3(0.015, 0.03, 0.07), pow(rUp, 0.6))
+    const reflCol = mix(skyReflDay, skyReflNight, sky.uNight)
+
     const ndv = clamp(dot(N, V), 0.0, 1.0)
-    const fresnel = float(0.025).add(float(0.975).mul(pow(float(1.0).sub(ndv), 4.6)))
-    const skyDay = mix(vec3(0.38, 0.62, 0.86), sky.uSunColor.mul(0.75), float(0.28))
-    const skyNight = vec3(0.05, 0.095, 0.19)
-    const reflCol = mix(skyDay, skyNight, sky.uNight)
+    const fresnel = float(0.022).add(float(0.978).mul(pow(float(1.0).sub(ndv), 4.8)))
 
-    // Dual-lobe GGX-like Sun / Jochna Moon glitter path across waves
+    // Dual-lobe Sun / Jochna Moon glitter path across waves (STRADA-style liquid sun reflection!)
     const H = normalize(lightDir.add(V))
     const ndh = max(dot(N, H), 0.0)
-    const specTight = pow(ndh, 260.0).mul(4.5)
-    const specBroad = pow(ndh, 32.0).mul(0.36)
-    const lightTint = mix(sky.uSunColor, vec3(0.78, 0.88, 1.0), sky.uNight)
+    const specTight = pow(ndh, 340.0).mul(5.2)
+    const specBroad = pow(ndh, 36.0).mul(0.28)
+    const lightTint = mix(sky.uSunColor, vec3(0.75, 0.86, 1.0), sky.uNight)
     const spec = lightTint.mul(specTight.add(specBroad))
 
-    // Cox's Bazar & shoreline rolling surf bars + breaking wave foam
-    const foamNoise = mx_fractal_noise_float(vec3(wp.div(8.5), uTime.mul(0.22)), 3, 2.0, 0.5).mul(0.5).add(0.5)
-    const surfBand = sin(depthM.mul(2.9).sub(uTime.mul(3.1)).add(foamNoise.mul(2.4)))
-    const shoreBreak = smoothstep(4.2, 0.15, depthM).mul(smoothstep(0.35, 0.92, surfBand)).mul(seaMask.mul(0.75).add(0.25))
-    const shoreEdge = smoothstep(0.55, 0.03, depthM).mul(foamNoise.mul(0.6).add(0.4))
-    // Open-ocean whitecaps on steep crests
-    const whitecap = smoothstep(0.42, 0.82, crest.add(foamNoise.mul(0.38))).mul(seaMask).mul(smoothstep(3.0, 10.0, depthM))
+    // Cox's Bazar & shoreline rolling surf bars + wind-driven storm whitecaps (no polka-dot calm foam!)
+    const foamNoise = mx_fractal_noise_float(vec3(wp.div(9.5), uTime.mul(0.20)), 3, 2.0, 0.5).mul(0.5).add(0.5)
+    const foamFine = mx_fractal_noise_float(vec3(wp.div(2.6), uTime.mul(0.35)), 2, 2.0, 0.5).mul(0.5).add(0.5)
+    const surfBand = sin(depthM.mul(3.1).sub(uTime.mul(3.0)).add(foamNoise.mul(2.2)))
+    const shoreBreak = smoothstep(3.6, 0.15, depthM).mul(smoothstep(0.45, 0.94, surfBand)).mul(foamFine.mul(0.55).add(0.45)).mul(seaMask.mul(0.75).add(0.25))
+    const shoreEdge = smoothstep(0.48, 0.02, depthM).mul(foamNoise.mul(0.55).add(0.45))
+    const storminess = clamp(uWaveScale.sub(1.08).mul(1.4), 0.0, 1.0)
+    const whitecap = smoothstep(0.86, 1.18, crest.add(foamNoise.mul(0.32))).mul(foamFine).mul(seaMask).mul(storminess).mul(smoothstep(3.0, 10.0, depthM))
 
-    // Aircraft dynamic water wake & low-altitude propwash / jet-blast foam ring!
+    // Aircraft dynamic water wake & low-altitude propwash / jet-blast foam ring
     const dWake = length(wp.sub(uWakePos.xz))
     const nearSurface = float(1.0).sub(smoothstep(0.5, 18.0, uWakePos.y))
     const ring = sin(dWake.mul(0.85).sub(uTime.mul(7.5))).mul(0.5).add(0.5)
-    const propWash = smoothstep(26.0, 3.0, dWake).mul(ring).mul(nearSurface).mul(0.85)
+    const propWash = smoothstep(26.0, 3.0, dWake).mul(ring).mul(nearSurface).mul(0.75)
     const wakeTrail = smoothstep(11.0, 1.2, dWake).mul(smoothstep(1.5, 22.0, uWakeVel.y)).mul(nearSurface)
 
-    const foam = clamp(shoreBreak.mul(0.75).add(shoreEdge.mul(0.9)).add(whitecap.mul(0.68)).add(propWash).add(wakeTrail), 0.0, 1.0)
-    const litScale = mix(float(1.0), float(0.34), sky.uNight)
-    const foamCol = vec3(0.93, 0.96, 0.99).mul(litScale)
+    const foam = clamp(shoreBreak.mul(0.70).add(shoreEdge.mul(0.86)).add(whitecap.mul(0.48)).add(propWash).add(wakeTrail), 0.0, 1.0)
+    const litScale = mix(float(1.0), float(0.32), sky.uNight)
+    const foamCol = vec3(0.88, 0.92, 0.96).mul(litScale)
 
-    let col = mix(bodyCol.mul(litScale), reflCol, clamp(fresnel, 0.0, 0.86)).add(spec)
+    let col = mix(bodyCol.mul(litScale), reflCol, clamp(fresnel, 0.0, 0.88)).add(spec)
     col = mix(col, foamCol, foam)
 
-    // Underwater view looking up: Snell's window & turquoise transmission
-    const under = mix(vec3(0.04, 0.28, 0.36).mul(litScale), reflCol.mul(1.25), smoothstep(0.45, 0.85, V.y.negate()))
+    // Smooth aerial-perspective blend into distant horizon sky
+    const fogFactor = float(1.0).sub(exp(dist.mul(-0.000024)))
+    col = mix(col, sky.uFogColor, clamp(fogFactor, 0.0, 0.94))
+
+    const under = mix(vec3(0.03, 0.24, 0.32).mul(litScale), reflCol.mul(1.15), smoothstep(0.45, 0.85, V.y.negate()))
     return frontFacing.select(col, under)
   })()
 
   mat.opacityNode = Fn(() => {
     const wp = positionWorld.xz
     const depthM = bathyAt(wp).r.mul(42.0)
-    // Feather gently right at the wet sand waterline (0..22cm) so there is never a harsh seam
-    return frontFacing.select(smoothstep(0.0, 0.24, depthM).mul(0.94).add(0.05), float(0.88))
+    return frontFacing.select(smoothstep(0.0, 0.24, depthM).mul(0.95).add(0.04), float(0.88))
   })()
 
-  // ---------------- Two-Tier Camera-Following Water Grid ----------------
   const group = new THREE.Group()
   group.name = 'ocean'
   scene.add(group)
@@ -240,17 +241,14 @@ export async function createOcean({ scene, quality, sky }) {
   innerMesh.receiveShadow = true
   group.add(innerMesh)
 
-  // Far horizon ocean ring (hole in center matching innerSize so no overlap transparency!)
   function buildOuterRingGeo(innerHalf, outerHalf, segs) {
     const verts = [], uvs = [], indices = []
     const rings = 28
     for (let r = 0; r <= rings; r++) {
       const t = r / rings
-      // exponential spacing from innerHalf to outerHalf
       const rad = innerHalf * Math.pow(outerHalf / innerHalf, t)
       for (let s = 0; s <= segs; s++) {
         const a = (s / segs) * Math.PI * 2
-        // Square-projected ring so inner boundary matches the square innerSize mesh cleanly!
         const cs = Math.cos(a), sn = Math.sin(a)
         const m = Math.max(Math.abs(cs), Math.abs(sn))
         const x = (cs / m) * rad
@@ -283,7 +281,6 @@ export async function createOcean({ scene, quality, sky }) {
     const wind = weather ? weather.wind : 4.0
     uWaveScale.value = THREE.MathUtils.clamp(0.65 + wind * 0.095, 0.55, 1.85)
 
-    // Snap water mesh origin to grid step so wave vertices never swim
     const sx = Math.round(cameraPos.x / innerStep) * innerStep
     const sz = Math.round(cameraPos.z / innerStep) * innerStep
     innerMesh.position.set(sx, 0, sz)

@@ -1,62 +1,216 @@
-// CloudyStorm International Airport (Runway 36/18, PAPI, approach strobes, ATC tower,
-// terminal, hangars, windsock), Bangladeshi tin-roofed delta villages, river boats/launches,
-// and the Bengal Grand Tour aerial ring route.
+// CloudyStorm International Airport (Runway 36/18 with STRADA-grade wet monsoon
+// asphalt puddle reflections, micro-aggregate bump map, taxiway markings, PAPI,
+// approach strobes, ATC tower, terminal, hangars, windsock), Bangladeshi tin-roofed
+// delta villages, river boats/launches, and the Bengal Grand Tour aerial ring route.
 import * as THREE from 'three/webgpu'
 import { AIRPORT, villages, height, riverX, riverHalfWidth, coastZ } from './map.js'
 
-function makeRunwayTexture() {
-  const c = document.createElement('canvas')
-  c.width = 512; c.height = 2048
-  const g = c.getContext('2d')
-  // Asphalt base + subtle grain
-  g.fillStyle = '#2b2f35'
-  g.fillRect(0, 0, 512, 2048)
-  for (let i = 0; i < 9000; i++) {
-    const v = 34 + ((Math.random() * 26) | 0)
-    g.fillStyle = `rgba(${v},${v + 2},${v + 4},0.28)`
-    g.fillRect(Math.random() * 512, Math.random() * 2048, 2 + Math.random() * 3, 4 + Math.random() * 14)
+// Deterministic PRNG for procedural asphalt aggregate & monsoon rain puddles
+function makeRng(seed = 24681357) {
+  let s = seed >>> 0
+  return () => { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; return s / 4294967296 }
+}
+
+function makeRunwayMaps() {
+  const W = 512, H = 2048
+  const colC = document.createElement('canvas'); colC.width = W; colC.height = H
+  const rghC = document.createElement('canvas'); rghC.width = W; rghC.height = H
+  const bmpC = document.createElement('canvas'); bmpC.width = W; bmpC.height = H
+  const g = colC.getContext('2d')
+  const gr = rghC.getContext('2d')
+  const gb = bmpC.getContext('2d')
+  const rng = makeRng(8082026)
+
+  // 1. Base weathered asphalt color, dry aggregate roughness (~0.84 = #d6d6d6), neutral bump (#808080)
+  g.fillStyle = '#262a30'
+  g.fillRect(0, 0, W, H)
+  gr.fillStyle = '#d4d4d4'
+  gr.fillRect(0, 0, W, H)
+  gb.fillStyle = '#808080'
+  gb.fillRect(0, 0, W, H)
+
+  // Center wheel-track darker wear corridor
+  const wearGrad = g.createLinearGradient(96, 0, 416, 0)
+  wearGrad.addColorStop(0, 'rgba(18,20,24,0)')
+  wearGrad.addColorStop(0.28, 'rgba(14,16,20,0.34)')
+  wearGrad.addColorStop(0.5, 'rgba(20,22,27,0.18)')
+  wearGrad.addColorStop(0.72, 'rgba(14,16,20,0.34)')
+  wearGrad.addColorStop(1, 'rgba(18,20,24,0)')
+  g.fillStyle = wearGrad
+  g.fillRect(96, 0, 320, H)
+
+  // Coarse asphalt stone aggregate + longitudinal tar expansion seams
+  for (let i = 0; i < 12000; i++) {
+    const x = rng() * W, y = rng() * H
+    const v = 28 + ((rng() * 32) | 0)
+    const w = 1.5 + rng() * 3, h = 3 + rng() * 12
+    g.fillStyle = `rgba(${v},${v + 2},${v + 4},0.32)`
+    g.fillRect(x, y, w, h)
+    const bv = 104 + ((rng() * 48) | 0)
+    gb.fillStyle = `rgb(${bv},${bv},${bv})`
+    gb.fillRect(x, y, w, Math.min(4, h))
   }
-  // Edge lines
-  g.fillStyle = '#ecebe4'
-  g.fillRect(22, 24, 10, 2000)
-  g.fillRect(480, 24, 10, 2000)
-  // Centreline dashes
-  for (let y = 250; y < 1800; y += 64) g.fillRect(251, y, 10, 36)
-  // Threshold piano keys (both ends)
-  for (const ty of [38, 1938]) {
+  g.strokeStyle = 'rgba(12,14,17,0.55)'
+  g.lineWidth = 1.6
+  for (const sx of [128, 256, 384]) {
+    g.beginPath(); g.moveTo(sx, 0); g.lineTo(sx, H); g.stroke()
+    gr.fillStyle = '#484848'; gr.fillRect(sx - 1, 0, 2, H) // tarred joint gloss
+  }
+
+  // 2. STRADA-style wet monsoon rain puddles & damp patches!
+  // Inside puddles: asphalt darkens slightly, roughness drops to ~0.06 (#101010) for mirror sky reflection,
+  // and bump map flattens to glass-smooth water (#808080)!
+  for (let p = 0; p < 88; p++) {
+    const px = 28 + rng() * (W - 56)
+    const py = 30 + rng() * (H - 60)
+    const rx = 18 + rng() * 54
+    const ry = 35 + rng() * 125
+
+    const pg = g.createRadialGradient(px, py, rx * 0.1, px, py, Math.max(rx, ry))
+    pg.addColorStop(0, 'rgba(11, 14, 19, 0.42)')
+    pg.addColorStop(0.7, 'rgba(14, 18, 24, 0.24)')
+    pg.addColorStop(1, 'rgba(14, 18, 24, 0)')
+    g.save()
+    g.translate(px, py); g.scale(rx / Math.max(rx, ry), ry / Math.max(rx, ry))
+    g.fillStyle = pg; g.beginPath(); g.arc(0, 0, Math.max(rx, ry), 0, Math.PI * 2); g.fill()
+    g.restore()
+
+    const rg = gr.createRadialGradient(px, py, 2, px, py, 1)
+    void rg
+    gr.save()
+    gr.translate(px, py); gr.scale(rx, ry)
+    const rGrad = gr.createRadialGradient(0, 0, 0.08, 0, 0, 1)
+    rGrad.addColorStop(0, 'rgba(14, 14, 14, 0.94)')   // mirror puddle core (~0.06 roughness)
+    rGrad.addColorStop(0.62, 'rgba(36, 36, 36, 0.78)') // damp wet asphalt rim (~0.18 roughness)
+    rGrad.addColorStop(1, 'rgba(180, 180, 180, 0)')
+    gr.fillStyle = rGrad
+    gr.beginPath(); gr.arc(0, 0, 1, 0, Math.PI * 2); gr.fill()
+    gr.restore()
+
+    gb.save()
+    gb.translate(px, py); gb.scale(rx * 0.85, ry * 0.85)
+    gb.fillStyle = 'rgba(128,128,128,0.88)'
+    gb.beginPath(); gb.arc(0, 0, 1, 0, Math.PI * 2); gb.fill()
+    gb.restore()
+  }
+
+  // 3. Crisp ICAO Runway Markings (36 / 18) + yellow taxiway lead-offs
+  const paint = (x, y, w, h, col = '#ebe9e1') => {
+    g.fillStyle = col; g.fillRect(x, y, w, h)
+    gr.fillStyle = 'rgba(140,140,140,0.45)'; gr.fillRect(x, y, w, h)
+  }
+  // White side edge lines
+  paint(20, 22, 10, H - 44)
+  paint(W - 30, 22, 10, H - 44)
+  // Centerline dashes
+  for (let y = 245; y < 1805; y += 62) paint(251, y, 10, 36)
+  // Threshold piano keys
+  for (const ty of [36, 1940]) {
     for (let k = 0; k < 10; k++) {
-      const x = 52 + k * 42
       if (k === 4 || k === 5) continue
-      g.fillRect(x, ty, 24, 72)
+      paint(52 + k * 42, ty, 24, 72)
     }
   }
-  // Aiming point blocks
-  for (const ay of [320, 1650]) {
-    g.fillRect(92, ay, 48, 95)
-    g.fillRect(372, ay, 48, 95)
+  // Aiming point blocks + touchdown zone bars
+  for (const ay of [320, 1645]) {
+    paint(88, ay, 48, 96)
+    paint(376, ay, 48, 96)
   }
-  // Runway numbers 36 (south threshold, heading north) & 18 (north threshold, heading south)
-  g.fillStyle = '#f0efe8'
+  for (const ty of [215, 445, 1525, 1765]) {
+    paint(102, ty, 18, 46); paint(128, ty, 18, 46)
+    paint(366, ty, 18, 46); paint(392, ty, 18, 46)
+  }
+  // Yellow curved taxiway turnoff lines to eastern apron
+  g.strokeStyle = '#ebb838'
+  g.lineWidth = 5
+  for (const ty of [655, 1024, 1392]) {
+    g.beginPath()
+    g.moveTo(256, ty - 55)
+    g.quadraticCurveTo(260, ty, W, ty)
+    g.stroke()
+  }
+
+  // Runway designation numbers 36 & 18
+  g.fillStyle = '#eeede6'
   g.font = 'bold 74px system-ui, sans-serif'
   g.textAlign = 'center'
-  g.fillText('36', 256, 1905)
+  g.fillText('36', 256, 1906)
   g.save()
-  g.translate(256, 145)
+  g.translate(256, 144)
   g.rotate(Math.PI)
   g.fillText('18', 0, 0)
   g.restore()
-  // Touchdown rubber skid streaks
-  for (let i = 0; i < 240; i++) {
-    const x = 115 + Math.random() * 282
-    const south = Math.random() < 0.5
-    const y = (south ? 1560 : 260) + Math.random() * 240
-    g.fillStyle = 'rgba(14,15,18,0.28)'
-    g.fillRect(x, y, 2 + Math.random() * 4, 35 + Math.random() * 95)
+
+  // 4. Touchdown rubber tyre skid streaks over paint & asphalt
+  for (let i = 0; i < 320; i++) {
+    const x = 104 + rng() * 304
+    const south = rng() < 0.54
+    const y = (south ? 1520 : 240) + rng() * 290
+    const sw = 1.8 + rng() * 3.8, sh = 32 + rng() * 105
+    g.fillStyle = 'rgba(11,12,15,0.34)'
+    g.fillRect(x, y, sw, sh)
   }
-  const tex = new THREE.CanvasTexture(c)
-  tex.colorSpace = THREE.SRGBColorSpace
-  tex.anisotropy = 8
-  return tex
+
+  const map = new THREE.CanvasTexture(colC)
+  map.colorSpace = THREE.SRGBColorSpace
+  map.anisotropy = 8
+
+  const roughnessMap = new THREE.CanvasTexture(rghC)
+  roughnessMap.anisotropy = 4
+
+  const bumpMap = new THREE.CanvasTexture(bmpC)
+  bumpMap.anisotropy = 4
+
+  return { map, roughnessMap, bumpMap }
+}
+
+function makeApronMaps() {
+  const S = 512
+  const colC = document.createElement('canvas'); colC.width = colC.height = S
+  const rghC = document.createElement('canvas'); rghC.width = rghC.height = S
+  const g = colC.getContext('2d')
+  const gr = rghC.getContext('2d')
+  const rng = makeRng(515199)
+
+  g.fillStyle = '#3b4149'; g.fillRect(0, 0, S, S)
+  gr.fillStyle = '#cccccc'; gr.fillRect(0, 0, S, S)
+
+  // Concrete expansion grid slabs
+  g.strokeStyle = 'rgba(20,23,28,0.55)'; g.lineWidth = 2
+  for (let k = 0; k <= S; k += 64) {
+    g.beginPath(); g.moveTo(k, 0); g.lineTo(k, S); g.stroke()
+    g.beginPath(); g.moveTo(0, k); g.lineTo(S, k); g.stroke()
+  }
+  for (let i = 0; i < 4500; i++) {
+    const v = 46 + ((rng() * 26) | 0)
+    g.fillStyle = `rgba(${v},${v + 2},${v + 4},0.25)`
+    g.fillRect(rng() * S, rng() * S, 2 + rng() * 3, 2 + rng() * 3)
+  }
+  // Rain puddles across concrete apron
+  for (let p = 0; p < 24; p++) {
+    const px = rng() * S, py = rng() * S, r = 24 + rng() * 64
+    const pg = g.createRadialGradient(px, py, 2, px, py, r)
+    pg.addColorStop(0, 'rgba(18,22,28,0.36)')
+    pg.addColorStop(1, 'rgba(18,22,28,0)')
+    g.fillStyle = pg; g.beginPath(); g.arc(px, py, r, 0, Math.PI * 2); g.fill()
+
+    const rg = gr.createRadialGradient(px, py, 2, px, py, r)
+    rg.addColorStop(0, 'rgba(16,16,16,0.92)')
+    rg.addColorStop(0.7, 'rgba(42,42,42,0.68)')
+    rg.addColorStop(1, 'rgba(200,200,200,0)')
+    gr.fillStyle = rg; gr.beginPath(); gr.arc(px, py, r, 0, Math.PI * 2); gr.fill()
+  }
+
+  const map = new THREE.CanvasTexture(colC)
+  map.colorSpace = THREE.SRGBColorSpace
+  map.wrapS = map.wrapT = THREE.RepeatWrapping
+  map.repeat.set(4, 14)
+  map.anisotropy = 8
+
+  const roughnessMap = new THREE.CanvasTexture(rghC)
+  roughnessMap.wrapS = roughnessMap.wrapT = THREE.RepeatWrapping
+  roughnessMap.repeat.set(4, 14)
+  return { map, roughnessMap }
 }
 
 export function createStructures({ scene }) {
@@ -67,21 +221,37 @@ export function createStructures({ scene }) {
   const rw = AIRPORT.runway
   const y0 = AIRPORT.elev
 
-  // ---------------- Runway, Taxiways & Apron ----------------
+  // ---------------- Runway, Taxiways & Apron (Wet Puddle Reflective PBR) ----------------
+  const rwMaps = makeRunwayMaps()
   const rwGeo = new THREE.PlaneGeometry(rw.width, rw.length)
   rwGeo.rotateX(-Math.PI / 2)
   const rwMat = new THREE.MeshStandardMaterial({
-    map: makeRunwayTexture(), roughness: 0.84, metalness: 0.04,
-    polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+    map: rwMaps.map,
+    roughnessMap: rwMaps.roughnessMap,
+    bumpMap: rwMaps.bumpMap,
+    bumpScale: 0.014,
+    roughness: 1.0,
+    metalness: 0.06,
+    envMapIntensity: 1.35,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
   })
   const rwMesh = new THREE.Mesh(rwGeo, rwMat)
   rwMesh.position.set(rw.x, y0 + 0.07, rw.z)
   rwMesh.receiveShadow = true
   group.add(rwMesh)
 
+  const apMaps = makeApronMaps()
   const apronMat = new THREE.MeshStandardMaterial({
-    color: 0x565c64, roughness: 0.86, metalness: 0.05,
-    polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
+    map: apMaps.map,
+    roughnessMap: apMaps.roughnessMap,
+    roughness: 1.0,
+    metalness: 0.05,
+    envMapIntensity: 1.25,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
   })
   const ap = AIRPORT.apron
   const apron = new THREE.Mesh(new THREE.PlaneGeometry(ap.w, ap.l).rotateX(-Math.PI / 2), apronMat)
@@ -89,7 +259,6 @@ export function createStructures({ scene }) {
   apron.receiveShadow = true
   group.add(apron)
 
-  // 3 connecting taxiways between runway & eastern apron
   for (const tz of [-350, 0, 350]) {
     const tw = new THREE.Mesh(new THREE.PlaneGeometry(ap.x - rw.x, 26).rotateX(-Math.PI / 2), apronMat)
     tw.position.set((rw.x + ap.x) * 0.5, y0 + 0.055, rw.z + tz)
@@ -97,16 +266,28 @@ export function createStructures({ scene }) {
     group.add(tw)
   }
 
-  // ---------------- Terminal, ATC Tower & Arched Hangars ----------------
-  const wallMat = new THREE.MeshStandardMaterial({ color: 0xe4e9ef, roughness: 0.55, metalness: 0.12 })
-  const roofMat = new THREE.MeshStandardMaterial({ color: 0x24566e, roughness: 0.38, metalness: 0.42 })
-  const glassMat = new THREE.MeshStandardMaterial({
-    color: 0x224866, roughness: 0.12, metalness: 0.65, emissive: 0x0, emissiveIntensity: 1,
-  })
-  const steelMat = new THREE.MeshStandardMaterial({ color: 0x7b8794, roughness: 0.45, metalness: 0.62 })
-  const redWhiteMat = new THREE.MeshStandardMaterial({ color: 0xd93b2b, roughness: 0.5 })
+  // Runway distance-remaining marker boards along western shoulder (roadside detail!)
+  const signPostMat = new THREE.MeshStandardMaterial({ color: 0x20242a, roughness: 0.6, metalness: 0.4 })
+  const signFaceMat = new THREE.MeshStandardMaterial({ color: 0xd93829, roughness: 0.35 })
+  for (let i = 1; i <= 8; i++) {
+    const sz = rw.z + rw.length * 0.5 - i * 310
+    const board = new THREE.Mesh(new THREE.BoxGeometry(0.35, 1.45, 2.2), signFaceMat)
+    board.position.set(rw.x - rw.width * 0.5 - 7.5, y0 + 1.15, sz)
+    board.castShadow = true
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 1.1, 6), signPostMat)
+    post.position.set(rw.x - rw.width * 0.5 - 7.5, y0 + 0.55, sz)
+    group.add(board, post)
+  }
 
-  // Modern Terminal Building (east of apron)
+  // ---------------- Terminal, ATC Tower & Arched Hangars ----------------
+  const wallMat = new THREE.MeshStandardMaterial({ color: 0xdce3ec, roughness: 0.52, metalness: 0.12 })
+  const roofMat = new THREE.MeshStandardMaterial({ color: 0x1e4c63, roughness: 0.32, metalness: 0.48 })
+  const glassMat = new THREE.MeshStandardMaterial({
+    color: 0x1a3b56, roughness: 0.08, metalness: 0.75, emissive: 0x0, emissiveIntensity: 1,
+  })
+  const steelMat = new THREE.MeshStandardMaterial({ color: 0x74818f, roughness: 0.38, metalness: 0.68 })
+  const redWhiteMat = new THREE.MeshStandardMaterial({ color: 0xd43525, roughness: 0.45 })
+
   const termX = ap.x + 158, termZ = ap.z - 40
   const termBody = new THREE.Mesh(new THREE.BoxGeometry(58, 15, 230), wallMat)
   termBody.position.set(termX, y0 + 7.5, termZ)
@@ -117,7 +298,6 @@ export function createStructures({ scene }) {
   termGlass.position.set(termX - 1.2, y0 + 6.8, termZ)
   group.add(termGlass)
 
-  // Curved wave canopy roof inspired by Dhaka / Cox's Bazar modern terminals
   const termRoof = new THREE.Mesh(new THREE.CylinderGeometry(36, 36, 244, 20, 1, false, -0.75, 1.5), roofMat)
   termRoof.rotation.x = Math.PI / 2
   termRoof.scale.set(1.15, 0.35, 1)
@@ -151,7 +331,6 @@ export function createStructures({ scene }) {
   beaconOrb.position.set(towX, y0 + 45.2, towZ)
   group.add(beaconOrb)
 
-  // 3 Arched Hangars south of terminal
   for (let i = 0; i < 3; i++) {
     const hz = ap.z + 275 + i * 74, hx = ap.x + 135
     const hBase = new THREE.Mesh(new THREE.BoxGeometry(48, 8.5, 54), wallMat)
@@ -169,10 +348,11 @@ export function createStructures({ scene }) {
 
   // Animated Windsock near south touchdown zone
   const wsPole = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.2, 8, 8), steelMat)
-  wsPole.position.set(rw.x + 48, y0 + 4, rw.z + 980)
+  wsPole.position.set(rw.x + 44, y0 + 4, rw.z + 980)
+  wsPole.castShadow = true
   group.add(wsPole)
   const wsPivot = new THREE.Group()
-  wsPivot.position.set(rw.x + 48, y0 + 7.8, rw.z + 980)
+  wsPivot.position.set(rw.x + 44, y0 + 7.8, rw.z + 980)
   group.add(wsPivot)
   const wsCone = new THREE.Mesh(new THREE.ConeGeometry(0.75, 4.2, 10, 1, true), redWhiteMat)
   wsCone.rotation.z = -Math.PI / 2
@@ -181,8 +361,8 @@ export function createStructures({ scene }) {
 
   // ---------------- Runway Edge Lights, PAPI & Approach Rabbit Strobes ----------------
   const edgeCount = 92
-  const edgeGeo = new THREE.SphereGeometry(0.38, 6, 6)
-  const edgeMat = new THREE.MeshBasicMaterial({ color: 0xfff2cc })
+  const edgeGeo = new THREE.SphereGeometry(0.32, 6, 6)
+  const edgeMat = new THREE.MeshBasicMaterial({ color: 0xffeec2 })
   const edgeLights = new THREE.InstancedMesh(edgeGeo, edgeMat, edgeCount * 2)
   const dummy = new THREE.Object3D()
   for (let i = 0; i < edgeCount; i++) {
@@ -196,22 +376,24 @@ export function createStructures({ scene }) {
   edgeLights.instanceMatrix.needsUpdate = true
   group.add(edgeLights)
 
-  // 4-box PAPI lights beside South Runway 36 touchdown zone
   const papiMeshes = []
   const papiZ = rw.z + rw.length * 0.5 - 310
+  const papiBoxGeo = new THREE.BoxGeometry(0.65, 0.32, 0.55)
   for (let i = 0; i < 4; i++) {
-    const m = new THREE.Mesh(new THREE.SphereGeometry(0.75, 8, 8), new THREE.MeshBasicMaterial({ color: 0xffffff }))
-    m.position.set(rw.x - rw.width * 0.5 - 12 - i * 5.5, y0 + 0.9, papiZ)
-    group.add(m)
+    const px = rw.x - rw.width * 0.5 - 10 - i * 3.8
+    const box = new THREE.Mesh(papiBoxGeo, signPostMat)
+    box.position.set(px, y0 + 0.42, papiZ)
+    const m = new THREE.Mesh(new THREE.SphereGeometry(0.20, 8, 8), new THREE.MeshBasicMaterial({ color: 0xffffff }))
+    m.position.set(px, y0 + 0.44, papiZ + 0.26)
+    group.add(box, m)
     papiMeshes.push(m)
   }
 
-  // Sequential approach "rabbit" strobes leading to Runway 36
   const rabbits = []
   for (let i = 0; i < 8; i++) {
-    const m = new THREE.Mesh(new THREE.SphereGeometry(0.65, 8, 8), new THREE.MeshBasicMaterial({ color: 0xd8f4ff }))
+    const m = new THREE.Mesh(new THREE.SphereGeometry(0.32, 8, 8), new THREE.MeshBasicMaterial({ color: 0xd8f4ff }))
     const rz = rw.z + rw.length * 0.5 + 55 + i * 55
-    m.position.set(rw.x, Math.max(height(rw.x, rz), 0) + 1.1, rz)
+    m.position.set(rw.x, Math.max(height(rw.x, rz), 0) + 0.75, rz)
     group.add(m)
     rabbits.push(m)
   }
@@ -220,7 +402,6 @@ export function createStructures({ scene }) {
   const vList = villages()
   const houseWalls = []
   const houseRoofs = []
-  const ghatList = []
   let seed = 918273
   const rnd = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296 }
 
@@ -241,15 +422,11 @@ export function createStructures({ scene }) {
       houseWalls.push({ x: hx, y: hy, z: hz, w, h, d, yaw, tint })
       houseRoofs.push({ x: hx, y: hy + h, z: hz, w: w * 1.14, h: 1.35 + rnd() * 0.65, d: d * 1.16, yaw, tint })
     }
-    // Pond ghat steps
-    const ga = (v.seed % 628) / 100
-    const px = v.x + Math.cos(ga) * (v.r + 40), pz = v.z + Math.sin(ga) * (v.r + 40)
-    ghatList.push({ x: px, y: Math.max(0.2, height(px, pz)), z: pz, yaw: ga })
   }
 
   const hWallGeo = new THREE.BoxGeometry(1, 1, 1)
   hWallGeo.translate(0, 0.5, 0)
-  const hWallMat = new THREE.MeshStandardMaterial({ color: 0xd5c7ad, roughness: 0.85, emissive: 0x0 })
+  const hWallMat = new THREE.MeshStandardMaterial({ color: 0xccbca0, roughness: 0.86, emissive: 0x0 })
   const wallInst = new THREE.InstancedMesh(hWallGeo, hWallMat, Math.max(1, houseWalls.length))
   wallInst.castShadow = wallInst.receiveShadow = true
   const col = new THREE.Color()
@@ -259,19 +436,17 @@ export function createStructures({ scene }) {
     dummy.scale.set(h.w, h.h + 0.25, h.d)
     dummy.updateMatrix()
     wallInst.setMatrixAt(i, dummy.matrix)
-    // Mud/bamboo/brick homestead palette
-    col.setHSL(0.08 + h.tint * 0.04, 0.22 + h.tint * 0.16, 0.52 + (h.tint % 0.3))
+    col.setHSL(0.08 + h.tint * 0.04, 0.22 + h.tint * 0.16, 0.46 + (h.tint % 0.26))
     wallInst.setColorAt(i, col)
   })
   wallInst.instanceMatrix.needsUpdate = true
   if (wallInst.instanceColor) wallInst.instanceColor.needsUpdate = true
   group.add(wallInst)
 
-  // Pitched corrugated-tin (dheutin) & terracotta roofs (4-sided hip prism via ConeGeometry)
   const roofGeo = new THREE.ConeGeometry(0.76, 1, 4)
   roofGeo.rotateY(Math.PI / 4)
   roofGeo.translate(0, 0.5, 0)
-  const hRoofMat = new THREE.MeshStandardMaterial({ color: 0xbac4cc, roughness: 0.42, metalness: 0.52 })
+  const hRoofMat = new THREE.MeshStandardMaterial({ color: 0xb4bec8, roughness: 0.34, metalness: 0.58 })
   const roofInst = new THREE.InstancedMesh(roofGeo, hRoofMat, Math.max(1, houseRoofs.length))
   roofInst.castShadow = roofInst.receiveShadow = true
   houseRoofs.forEach((h, i) => {
@@ -280,9 +455,9 @@ export function createStructures({ scene }) {
     dummy.scale.set(h.w, h.h, h.d)
     dummy.updateMatrix()
     roofInst.setMatrixAt(i, dummy.matrix)
-    if (h.tint < 0.48) col.setRGB(0.68, 0.73, 0.77) // shiny galvanized tin
-    else if (h.tint < 0.78) col.setRGB(0.58, 0.29, 0.20) // rusted red tin / terracotta
-    else col.setRGB(0.22, 0.45, 0.34) // painted green Bangla tin roof
+    if (h.tint < 0.48) col.setRGB(0.64, 0.69, 0.74)
+    else if (h.tint < 0.78) col.setRGB(0.52, 0.25, 0.17)
+    else col.setRGB(0.18, 0.40, 0.30)
     roofInst.setColorAt(i, col)
   })
   roofInst.instanceMatrix.needsUpdate = true
@@ -294,16 +469,15 @@ export function createStructures({ scene }) {
   const hullGeo = new THREE.ConeGeometry(1, 5.6, 7)
   hullGeo.rotateZ(Math.PI / 2)
   hullGeo.scale(1.8, 0.42, 0.58)
-  const boatHullMat = new THREE.MeshStandardMaterial({ color: 0x3b2618, roughness: 0.75 })
-  const canopyMat = new THREE.MeshStandardMaterial({ color: 0xc97a38, roughness: 0.8 })
-  const launchMat = new THREE.MeshStandardMaterial({ color: 0xf0f4f8, roughness: 0.5 })
-  const launchTrimMat = new THREE.MeshStandardMaterial({ color: 0x1b6ca8, roughness: 0.45 })
+  const boatHullMat = new THREE.MeshStandardMaterial({ color: 0x352215, roughness: 0.72 })
+  const canopyMat = new THREE.MeshStandardMaterial({ color: 0xbf7232, roughness: 0.78 })
+  const launchMat = new THREE.MeshStandardMaterial({ color: 0xeaf0f5, roughness: 0.46 })
+  const launchTrimMat = new THREE.MeshStandardMaterial({ color: 0x17629a, roughness: 0.42 })
 
   for (let i = 0; i < 42; i++) {
     const isLaunch = i % 6 === 0
     const b = new THREE.Group()
     if (isLaunch) {
-      // Iconic Bangladeshi white & blue double-deck river launch
       const hull = new THREE.Mesh(new THREE.BoxGeometry(32, 3.2, 8.2), launchTrimMat)
       hull.position.y = 0.8
       const deck1 = new THREE.Mesh(new THREE.BoxGeometry(26, 3.0, 7.4), launchMat)
@@ -313,7 +487,6 @@ export function createStructures({ scene }) {
       hull.castShadow = deck1.castShadow = deck2.castShadow = true
       b.add(hull, deck1, deck2)
     } else {
-      // Traditional wooden country Nouka with curved bamboo chhai canopy
       const hull = new THREE.Mesh(hullGeo, boatHullMat)
       hull.position.y = 0.35
       const chhai = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.15, 4.2, 10, 1, false, 0, Math.PI), canopyMat)
@@ -366,13 +539,11 @@ export function createStructures({ scene }) {
   let routeActive = false
 
   function update(dt, time, planePos, isNight, sampleWave) {
-    // Rotate radar & beacon
     radarDish.rotation.y = time * 1.4
     beaconOrb.scale.setScalar(0.85 + 0.35 * Math.sin(time * 7.5))
     wsPivot.rotation.y = Math.sin(time * 0.45) * 0.25
     wsCone.rotation.x = Math.sin(time * 3.8) * 0.08
 
-    // Night illumination on terminal, village homes & runway strobes
     glassMat.emissive.setRGB(isNight ? 0.38 : 0.02, isNight ? 0.52 : 0.04, isNight ? 0.68 : 0.06)
     hWallMat.emissive.setRGB(isNight ? 0.16 : 0, isNight ? 0.11 : 0, isNight ? 0.04 : 0)
     edgeLights.visible = true
@@ -383,7 +554,6 @@ export function createStructures({ scene }) {
       r.material.color.setHex(hot ? 0xffffff : (isNight ? 0x66aacc : 0x446677))
     })
 
-    // Live 4-box PAPI glideslope relative to aircraft approaching Runway 36
     const dz = planePos.z - papiZ
     const dx = planePos.x - rw.x
     const dist = Math.max(1, Math.hypot(dx, dz))
@@ -393,7 +563,6 @@ export function createStructures({ scene }) {
       papiMeshes[i].material.color.setHex(gsDeg > thresholds[i] ? 0xfff8ee : 0xff2418)
     }
 
-    // Sail river launches & country boats
     for (const b of boats) {
       if (b.coastal) {
         b.xOff += b.dir * b.speed * dt
@@ -418,7 +587,6 @@ export function createStructures({ scene }) {
       }
     }
 
-    // Ring route check
     let passedGate = false
     if (routeActive) {
       gates.forEach((g, idx) => {

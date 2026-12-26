@@ -1,11 +1,18 @@
 // CloudyStorm v2 — Main modular orchestrator.
-// Connects Quality Manager, WebGPU/WebGL2 Renderer, Physical Sky & 3D Moon,
-// Streaming Quadtree Terrain, Gerstner Ocean & Underwater Ecosystem, Dense Bengal
-// Jungle, Boids Bird Flocks & Wildlife, Dual Aircraft (Turbo-STOL & Bengal Jet),
-// Unified Touch/Gyro/Haptic/Gamepad/Keyboard Controls, Cartographic Radar HUD & Audio.
+// - Immediate boot (< 80 ms): wires Fullscreen (with mobile landscape lock), Audio,
+//   Settings, Touch Customizer, and a zero-download live 3D procedural Bengal sky
+//   & Bush STOL showroom backdrop before any heavy 86.4 MB asset download starts!
+// - Persistent Browser Installer (`Install` -> `%`, `MB`, `Remaining MB`, `Speed` & `ETA`
+//   -> `Cache Storage` -> `Play`): once installed, assets stay saved in the browser
+//   permanently and future visits unlock `▶ Play` right away!
+// - Substep-interpolated 100 Hz rigid-body physics + aircraft-anchored zero-jitter chase camera.
 import * as THREE from 'three/webgpu'
+import { SkyMesh } from 'three/addons/objects/SkyMesh.js'
 import { createQuality } from './core/quality.js'
 import { createRenderer } from './core/renderer.js'
+import {
+  checkInstallStatus, installGameAssets, formatMB, formatSpeed, formatEta, TOTAL_ASSET_BYTES,
+} from './core/installer.js'
 import { height, AIRPORT } from './world/map.js'
 import { createTerrain } from './world/terrain.js'
 import { createStructures } from './world/structures.js'
@@ -24,7 +31,7 @@ import { createAudio } from './audio/audio.js'
 const $ = (id) => document.getElementById(id)
 
 const SPAWNS = {
-  airport: { name: 'Airport Runway 36', x: AIRPORT.runway.x, y: AIRPORT.elev + 1.52, z: AIRPORT.runway.z + 1120, h: 0, spd: 0 },
+  airport: { name: 'Airport Runway 36', x: AIRPORT.runway.x, y: AIRPORT.elev + 1.26, z: AIRPORT.runway.z + 1120, h: 0, spd: 0 },
   sundarbans: { name: 'Sundarbans Mangrove Forest', x: -8200, y: 85, z: 5400, h: -0.35, spd: 68 },
   coxs: { name: "Cox's Bazar & Bay of Bengal", x: 7600, y: 75, z: 8650, h: 1.42, spd: 74 },
   hills: { name: 'Chittagong Hill Tracts & Kaptai', x: 11200, y: 310, z: -2600, h: -0.25, spd: 82 },
@@ -33,25 +40,168 @@ const SPAWNS = {
 
 const CAM_MODES = ['Chase', 'Cockpit', 'Wing', 'Underwater Showcase']
 
+// Create soft aircraft contact-shadow decal underneath landing gear for grounded runway realism
+function createContactShadowMesh() {
+  const c = document.createElement('canvas')
+  c.width = c.height = 128
+  const g = c.getContext('2d')
+  const gr = g.createRadialGradient(64, 64, 6, 64, 64, 62)
+  gr.addColorStop(0, 'rgba(3, 8, 15, 0.62)')
+  gr.addColorStop(0.55, 'rgba(4, 10, 18, 0.30)')
+  gr.addColorStop(1, 'rgba(4, 10, 18, 0)')
+  g.fillStyle = gr
+  g.fillRect(0, 0, 128, 128)
+  const tex = new THREE.CanvasTexture(c)
+  const geo = new THREE.PlaneGeometry(1, 1)
+  geo.rotateX(-Math.PI / 2)
+  const mat = new THREE.MeshBasicMaterial({
+    map: tex, transparent: true, opacity: 0.72, depthWrite: false,
+    polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3,
+  })
+  const m = new THREE.Mesh(geo, mat)
+  m.frustumCulled = false
+  return m
+}
+
+function wireImmediateFullscreenAndToolbar(onTip) {
+  let pseudoFs = false
+  const fsEl = () => document.fullscreenElement || document.webkitFullscreenElement
+  const isFsActive = () => !!fsEl() || pseudoFs
+  const syncFsButtons = () => {
+    const active = isFsActive()
+    for (const id of ['fs', 'fsMenu']) {
+      const btn = $(id)
+      if (!btn) continue
+      btn.setAttribute('aria-pressed', String(active))
+      btn.classList.toggle('on', active)
+    }
+    if ($('fsMenu')) {
+      $('fsMenu').textContent = active ? '⛶ Exit Fullscreen' : '⛶ Fullscreen'
+    }
+  }
+
+  const toggleFs = async () => {
+    const root = document.documentElement
+    const canNative = !!(root.requestFullscreen || root.webkitRequestFullscreen)
+    if (!isFsActive()) {
+      let entered = false
+      if (canNative) {
+        try {
+          const req = root.requestFullscreen
+            ? root.requestFullscreen({ navigationUI: 'hide' }).catch(() => root.requestFullscreen())
+            : Promise.resolve(root.webkitRequestFullscreen())
+          await Promise.race([req, new Promise((r) => setTimeout(r, 320))])
+          entered = !!fsEl()
+        } catch { entered = false }
+      }
+      if (!entered) {
+        pseudoFs = true
+        document.body.classList.add('pseudo-fs')
+        window.scrollTo(0, 1)
+        onTip?.('Immersive view active • Rotate phone sideways for wide cockpit view')
+      }
+      try {
+        if (screen.orientation?.lock) {
+          Promise.race([screen.orientation.lock('landscape'), new Promise((r) => setTimeout(r, 250))]).catch(() => {})
+        }
+      } catch { /* portrait fullscreen still works */ }
+    } else {
+      pseudoFs = false
+      document.body.classList.remove('pseudo-fs')
+      try {
+        if (fsEl()) {
+          const ex = document.exitFullscreen ? document.exitFullscreen() : Promise.resolve(document.webkitExitFullscreen?.())
+          await Promise.race([ex, new Promise((r) => setTimeout(r, 250))])
+        }
+      } catch { /* ignore */ }
+      try { screen.orientation?.unlock?.() } catch { /* ignore */ }
+    }
+    syncFsButtons()
+  }
+
+  $('fs')?.addEventListener('click', toggleFs)
+  $('fsMenu')?.addEventListener('click', toggleFs)
+  document.addEventListener('fullscreenchange', () => { if (!fsEl()) pseudoFs = false; syncFsButtons() })
+  document.addEventListener('webkitfullscreenchange', () => { if (!fsEl()) pseudoFs = false; syncFsButtons() })
+  syncFsButtons()
+
+  // Modern Web Guidance roving-tabindex fallback when native focusgroup is absent
+  const bar = $('bar')
+  if (bar && !('focusGroup' in HTMLElement.prototype)) {
+    const getItems = () => [...bar.querySelectorAll('button')].filter((b) => !b.hidden && b.offsetParent !== null)
+    const syncTabs = (activeBtn) => {
+      const items = getItems()
+      const target = items.includes(activeBtn) ? activeBtn : items[0]
+      items.forEach((b) => { b.tabIndex = b === target ? 0 : -1 })
+    }
+    syncTabs()
+    bar.addEventListener('focusin', ({ target }) => syncTabs(target))
+    bar.addEventListener('keydown', (e) => {
+      if (!['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(e.key)) return
+      const items = getItems()
+      if (!items.length) return
+      e.preventDefault()
+      const cur = Math.max(0, items.indexOf(document.activeElement))
+      let next = cur
+      if (e.key === 'ArrowRight') next = (cur + 1) % items.length
+      else if (e.key === 'ArrowLeft') next = (cur - 1 + items.length) % items.length
+      else if (e.key === 'Home') next = 0
+      else if (e.key === 'End') next = items.length - 1
+      items[next]?.focus()
+    })
+  }
+}
+
 async function boot() {
-  const fill = $('loadFill')
-  const note = $('loadNote')
-  const setLoad = (pct, msg) => {
-    if (fill) fill.style.width = `${Math.round(pct * 100)}%`
-    if (note && msg) note.textContent = msg
+  // 1. Wire Fullscreen & accessible toolbar IMMEDIATELY before any async GPU or network step!
+  wireImmediateFullscreenAndToolbar()
+
+  const progEl = $('loadProgress')
+  const pctEl = $('installPct')
+  const etaEl = $('installEta')
+  const mbEl = $('installMb')
+  const noteEl = $('loadNote')
+  const installBtn = $('installBtn')
+  const flyBtn = $('fly')
+  const spawnBar = $('spawnBar')
+
+  const updateInstallUi = ({ pct, downloadedBytes, totalBytes, remainingBytes, speedBps, etaSec, note, indeterminate = false }) => {
+    if (progEl) {
+      if (indeterminate) progEl.removeAttribute('value')
+      else progEl.value = Math.max(0, Math.min(100, pct))
+    }
+    if (pctEl && pct != null) pctEl.textContent = `${Math.round(pct)}%`
+    if (mbEl && downloadedBytes != null && totalBytes != null) {
+      const rem = remainingBytes != null ? remainingBytes : Math.max(0, totalBytes - downloadedBytes)
+      mbEl.textContent = rem > 50000
+        ? `${formatMB(downloadedBytes)} / ${formatMB(totalBytes)} • ${formatMB(rem)} remaining`
+        : `${formatMB(totalBytes)} / ${formatMB(totalBytes)} • 0.0 MB remaining`
+    }
+    if (etaEl && etaSec !== undefined) {
+      if (typeof etaSec === 'string') {
+        etaEl.textContent = etaSec
+      } else {
+        const spd = formatSpeed(speedBps)
+        const etaStr = formatEta(etaSec)
+        etaEl.textContent = spd ? `${spd} • ${etaStr}` : etaStr
+      }
+    }
+    if (noteEl && note) noteEl.textContent = note
   }
 
   const quality = createQuality()
-  $('qualityBtn').textContent = quality.label()
+  if ($('qualityBtn')) $('qualityBtn').textContent = quality.label()
 
-  setLoad(0.1, 'Initializing WebGPU / WebGL2 renderer…')
+  // 2. Boot lightweight WebGL2 / WebGPU canvas + 0-MB procedural 3D preview immediately!
   const canvas = $('stage')
   const rendererApi = await createRenderer(canvas, quality)
-  $('qualityBtn').textContent = quality.label()
+  if ($('qualityBtn')) $('qualityBtn').textContent = quality.label()
+
   const scene = new THREE.Scene()
-  const camera = new THREE.PerspectiveCamera(62, window.innerWidth / Math.max(1, window.innerHeight), 0.22, 65000)
+  const camera = new THREE.PerspectiveCamera(60, window.innerWidth / Math.max(1, window.innerHeight), 0.25, 65000)
   rendererApi.resize(camera)
   rendererApi.buildPipeline(scene, camera)
+  window.addEventListener('resize', () => rendererApi.resize(camera))
 
   quality.onChange(() => {
     camera.far = Math.max(24000, quality.settings.viewDistance * 2)
@@ -60,31 +210,23 @@ async function boot() {
     rendererApi.resize(camera)
   })
 
-  setLoad(0.22, 'Building physical Bengal atmosphere, 3D Moon & Cascaded Shadows…')
-  const sky = await createSkySystem({ scene, renderer: rendererApi.renderer, camera, quality })
+  // Zero-download procedural 3D preview (golden-hour sky + runway + Bush STOL & Bengal Jet!)
+  const previewSky = new SkyMesh()
+  previewSky.scale.setScalar(45000)
+  previewSky.sunPosition.value.set(0.55, 0.24, -0.78).normalize()
+  previewSky.rayleigh.value = 1.15
+  previewSky.mieCoefficient.value = 0.0035
+  previewSky.cloudCoverage.value = 0.42
+  previewSky.cloudDensity.value = 0.45
+  scene.add(previewSky)
 
-  setLoad(0.32, 'Streaming CC0 photo-scanned PBR terrain textures…')
-  const terrain = await createTerrain({
-    scene,
-    quality,
-    onProgress: (p) => setLoad(0.32 + p * 0.28, `Streaming CC0 PBR terrain maps (${Math.round(p * 100)}%)…`),
-  })
+  const previewSun = new THREE.DirectionalLight(0xffe6c2, 2.2)
+  previewSun.position.set(2600 + 550, 260, -2480 - 780)
+  previewSun.target.position.set(AIRPORT.runway.x, AIRPORT.elev, AIRPORT.runway.z + 1120)
+  const previewHemi = new THREE.HemisphereLight(0x88c2f5, 0x263520, 0.48)
+  scene.add(previewSun, previewSun.target, previewHemi)
 
-  setLoad(0.64, 'Generating Gerstner Bay of Bengal ocean & river bathymetry…')
-  const ocean = await createOcean({ scene, quality, sky })
-
-  setLoad(0.74, 'Populating coral reefs, kelp forests & Bhetki/Ilish fish schools…')
-  const underwater = await createUnderwater({ scene, quality, sky, ocean })
-
-  setLoad(0.82, 'Planting Sundarbans mangroves, Hill Tracts jungle & villages…')
-  const [jungle, wildlife] = await Promise.all([
-    createJungle({ scene, quality, sky }),
-    createWildlife({ scene, quality }),
-  ])
   const structures = createStructures({ scene })
-
-  // ---------------- Dual Aircraft Setup ----------------
-  setLoad(0.92, 'Preparing Turbo-STOL Bush Plane & Bengal Delta Fast Jet…')
   const bushGroup = new THREE.Group()
   const jetGroup = new THREE.Group()
   jetGroup.visible = false
@@ -92,13 +234,19 @@ async function boot() {
 
   const bushModel = buildAircraft(scene, bushGroup)
   const jetModel = buildBengalJet(scene, jetGroup)
+  const contactShadow = createContactShadowMesh()
+  scene.add(contactShadow)
 
   const atmosphere = createAtmosphere()
-  const surface = (x, z) => Math.max(height(x, z), ocean.sampleWave(x, z))
+  let sky = null, terrain = null, ocean = null, underwater = null, jungle = null, wildlife = null
+  let worldLoaded = false
+
+  const waveSampler = (x, z, t) => (ocean ? ocean.sampleWave(x, z, t) : 0)
+  const surface = (x, z) => Math.max(height(x, z), height(x, z) < -0.08 ? waveSampler(x, z) : -1e9)
   const flight = createFlight({
     height,
     surface,
-    waveAt: (x, z) => ocean.sampleWave(x, z),
+    waveAt: (x, z) => waveSampler(x, z),
     atmosphere,
   })
 
@@ -109,6 +257,12 @@ async function boot() {
   let camMode = 0
   let currentSpawn = 'airport'
 
+  // Substep interpolation states (eliminates 100% of 100Hz-vs-60Hz camera/aircraft jitter!)
+  const prevPos = new THREE.Vector3()
+  const prevQ = new THREE.Quaternion()
+  const renderPos = new THREE.Vector3()
+  const renderQ = new THREE.Quaternion()
+
   function activeModel() {
     return flight.aircraftId === 'jet' ? jetModel : bushModel
   }
@@ -116,12 +270,33 @@ async function boot() {
     return flight.aircraftId === 'jet' ? jetGroup : bushGroup
   }
 
+  // Smooth chase camera state anchored directly to interpolated aircraft renderPos
+  let chaseYawSmooth = 0
+  let chasePitchSmooth = 0.08
+  let chaseElevSmooth = 3.8
+  const fwdTmp = new THREE.Vector3()
+  const desiredCam = new THREE.Vector3()
+  const desiredLook = new THREE.Vector3()
+  const localOff = new THREE.Vector3()
+
+  function syncInterpToFlight() {
+    prevPos.copy(flight.pos)
+    prevQ.copy(flight.q)
+    renderPos.copy(flight.pos)
+    renderQ.copy(flight.q)
+    fwdTmp.set(0, 0, -1).applyQuaternion(flight.q)
+    chaseYawSmooth = Math.atan2(-fwdTmp.x, -fwdTmp.z)
+    chasePitchSmooth = 0.06
+  }
+
   function applySpawn(key = currentSpawn) {
     currentSpawn = key
     const sp = SPAWNS[key] || SPAWNS.airport
     const cruiseSpd = sp.spd === 0 ? 0 : (flight.aircraftId === 'jet' ? sp.spd * 2.15 : sp.spd)
-    const gy = sp.spd === 0 ? AIRPORT.elev + (flight.aircraftId === 'jet' ? 1.40 : 1.52) : Math.max(sp.y, surface(sp.x, sp.z) + 55)
+    const restH = flight.aircraftId === 'jet' ? 1.31 : 1.26
+    const gy = sp.spd === 0 ? AIRPORT.elev + restH : Math.max(sp.y, surface(sp.x, sp.z) + 55)
     flight.reset(sp.x, gy, sp.z, sp.h, cruiseSpd)
+    syncInterpToFlight()
     activeModel().setCockpit(camMode === 1)
   }
   applySpawn('airport')
@@ -132,13 +307,13 @@ async function boot() {
     bushGroup.visible = next === 'bush'
     jetGroup.visible = next === 'jet'
     if (jetModel.trailMesh) jetModel.trailMesh.visible = false
-    // Give a smooth airspeed floor when switching to the Jet mid-air
     if (next === 'jet' && flight.airborne && flight.vel.length() < 95) {
       const dir = new THREE.Vector3(0, 0, -1).applyQuaternion(flight.q)
       flight.vel.copy(dir).multiplyScalar(115)
       flight.gas = Math.max(flight.gas, 0.72)
     } else if (flight.onGround) {
-      flight.pos.y = Math.max(flight.pos.y, surface(flight.pos.x, flight.pos.z) + 1.48)
+      flight.pos.y = Math.max(flight.pos.y, surface(flight.pos.x, flight.pos.z) + (next === 'jet' ? 1.31 : 1.26))
+      prevPos.copy(flight.pos); renderPos.copy(flight.pos)
     }
     activeModel().setCockpit(camMode === 1)
     $('aircraftBtn').textContent = `Plane: ${prof.name}`
@@ -162,20 +337,20 @@ async function boot() {
   }
 
   function cycleTime() {
+    if (!sky) return
     const name = sky.cyclePreset()
     $('lightBtn').textContent = name
     hud.showTip(`Time: ${name}`)
   }
 
   function togglePause(forcePlay) {
+    if (!worldLoaded) return
     playing = typeof forcePlay === 'boolean' ? forcePlay : !playing
+    document.body.classList.toggle('playing', playing)
     $('menu').hidden = playing
     $('hud').hidden = !playing
-    $('camera').hidden = !playing
-    $('clean').hidden = !playing
-    $('pause').hidden = !playing
     audio.setRunning(playing)
-    if (playing && $('fly')) $('fly').textContent = 'Resume Flight'
+    if (playing && flyBtn) flyBtn.textContent = '▶ Resume Flight'
   }
 
   const controls = createControls({
@@ -188,62 +363,58 @@ async function boot() {
     onCycleWeather: cycleWeather,
     onCycleTime: cycleTime,
     onCycleHud() { hud.showTip(hud.cycleHudMode()) },
-    onTogglePause() { togglePause() },
+    onTogglePause() { if (worldLoaded) togglePause() },
     onToggleMute() {
       const m = audio.toggleMute()
       $('sound').classList.toggle('on', !m)
+      $('sound').setAttribute('aria-pressed', String(!m))
       hud.showTip(m ? 'Audio Muted' : 'Audio Active')
     },
   })
   controls.bindDom()
 
-  // ---------------- UI Button Wiring ----------------
+  // ---------------- UI Button Wiring (Active immediately on entry screen!) ----------------
   document.querySelectorAll('#bar button').forEach((b) => {
     b.addEventListener('click', () => { if (playing) b.blur() })
   })
-  $('fly').addEventListener('click', () => togglePause(true))
-  $('pause').addEventListener('click', () => togglePause(false))
-  $('aircraftBtn').addEventListener('click', switchAircraft)
-  $('jetQuick').addEventListener('click', switchAircraft)
-  $('wbtn').addEventListener('click', cycleWeather)
-  $('weatherBtn').addEventListener('click', cycleWeather)
-  $('daynight').addEventListener('click', cycleTime)
-  $('lightBtn').addEventListener('click', cycleTime)
-  $('camera').addEventListener('click', cycleCamera)
-  $('clean').addEventListener('click', () => hud.showTip(hud.cycleHudMode()))
-  $('sound').addEventListener('click', () => {
+  flyBtn?.addEventListener('click', () => togglePause(true))
+  $('pause')?.addEventListener('click', () => togglePause(false))
+  $('aircraftBtn')?.addEventListener('click', switchAircraft)
+  $('jetQuick')?.addEventListener('click', switchAircraft)
+  $('wbtn')?.addEventListener('click', cycleWeather)
+  $('weatherBtn')?.addEventListener('click', cycleWeather)
+  $('daynight')?.addEventListener('click', cycleTime)
+  $('lightBtn')?.addEventListener('click', cycleTime)
+  $('camera')?.addEventListener('click', cycleCamera)
+  $('clean')?.addEventListener('click', () => hud.showTip(hud.cycleHudMode()))
+  $('sound')?.addEventListener('click', () => {
     const m = audio.toggleMute()
     $('sound').classList.toggle('on', !m)
+    $('sound').setAttribute('aria-pressed', String(!m))
   })
-  $('modeBtn').addEventListener('click', () => {
+  $('modeBtn')?.addEventListener('click', () => {
     const next = !structures.routeActive
     structures.setRouteActive(next)
     $('modeBtn').textContent = next ? 'Bengal Tour Rings' : 'Free flight'
     $('modeBtn').classList.toggle('on', next)
+    $('modeBtn').setAttribute('aria-pressed', String(next))
     hud.showTip(next ? 'Bengal Grand Tour Ring Route Active' : 'Free Flight Mode')
   })
-  $('assistBtn').addEventListener('click', () => {
+  $('assistBtn')?.addEventListener('click', () => {
     flight.assist = !flight.assist
     $('assistBtn').textContent = `Assist: ${flight.assist ? 'On' : 'Off'}`
     $('assistBtn').classList.toggle('on', flight.assist)
+    $('assistBtn').setAttribute('aria-pressed', String(flight.assist))
   })
-  $('qualityBtn').addEventListener('click', () => {
+  $('qualityBtn')?.addEventListener('click', () => {
     const lbl = quality.cycle()
     $('qualityBtn').textContent = lbl
     hud.showTip(`Graphics Quality: ${lbl}`)
   })
 
-  const toggleFs = async () => {
-    try {
-      if (!document.fullscreenElement) await document.documentElement.requestFullscreen()
-      else await document.exitFullscreen()
-    } catch { /* ignore */ }
-  }
-  $('fs').addEventListener('click', toggleFs)
-  $('fsMenu').addEventListener('click', toggleFs)
-
   document.querySelectorAll('[data-spawn]').forEach((btn) => {
     btn.addEventListener('click', () => {
+      if (!worldLoaded) return
       const key = btn.getAttribute('data-spawn')
       applySpawn(key)
       togglePause(true)
@@ -251,135 +422,146 @@ async function boot() {
     })
   })
 
-  window.addEventListener('resize', () => rendererApi.resize(camera))
-
-  // ---------------- Camera Tracking ----------------
-  const camPosSmooth = new THREE.Vector3(AIRPORT.x, 45, AIRPORT.z + 1150)
-  const camLookSmooth = new THREE.Vector3(AIRPORT.x, 12, AIRPORT.z + 1080)
-  const desiredCam = new THREE.Vector3()
-  const desiredLook = new THREE.Vector3()
-  const localOff = new THREE.Vector3()
-
+  // ---------------- Camera & Contact Shadow Tracking (100% Shake-Free) ----------------
   function updateCamera(dt, time, input) {
     const g = activeGroup()
     const m = activeModel()
-    g.position.copy(flight.pos)
-    g.quaternion.copy(flight.q)
+    g.position.copy(renderPos)
+    g.quaternion.copy(renderQ)
     g.updateMatrixWorld()
 
+    // Ground/runway contact shadow right beneath aircraft wheels
+    const groundHere = surface(renderPos.x, renderPos.z)
+    const agl = Math.max(0, renderPos.y - groundHere)
+    if (agl < 22 && !flight.onWater) {
+      const fade = THREE.MathUtils.clamp(1 - (agl - 1.2) / 18, 0, 1)
+      const isJet = flight.profile.isJet
+      contactShadow.visible = fade > 0.02
+      contactShadow.position.set(renderPos.x, groundHere + 0.09, renderPos.z)
+      contactShadow.rotation.y = -flight.yaw
+      contactShadow.scale.set((isJet ? 9.5 : 10.5) * (1 + agl * 0.04), 1, (isJet ? 11.5 : 8.2) * (1 + agl * 0.04))
+      contactShadow.material.opacity = 0.68 * fade
+    } else {
+      contactShadow.visible = false
+    }
+
     if (!playing) {
-      // Scenic cinematic menu orbit showcasing airport, jungle, ocean horizon & plane
-      const a = time * 0.14
+      // Scenic cinematic menu orbit showcasing wet reflective runway, aircraft & Bengal sky
+      const a = time * 0.14 + 0.55
       desiredCam.set(
-        flight.pos.x + Math.sin(a) * 19,
-        flight.pos.y + 4.8 + Math.sin(a * 0.7) * 1.4,
-        flight.pos.z + Math.cos(a) * 19,
+        renderPos.x + Math.sin(a) * 16.5,
+        renderPos.y + 3.6 + Math.sin(a * 0.7) * 0.9,
+        renderPos.z + Math.cos(a) * 16.5,
       )
-      camera.position.lerp(desiredCam, 1 - Math.exp(-dt * 4))
-      camera.lookAt(flight.pos.x, flight.pos.y + 0.8, flight.pos.z)
+      if (time < 0.05) camera.position.copy(desiredCam)
+      else camera.position.lerp(desiredCam, 1 - Math.exp(-dt * 4))
+      camera.lookAt(renderPos.x, renderPos.y + 0.55, renderPos.z)
       return
     }
 
     if (camMode === 1) {
-      // 3D Cockpit interior camera
-      localOff.copy(m.cockpitEye).applyQuaternion(flight.q).add(flight.pos)
+      localOff.copy(m.cockpitEye).applyQuaternion(renderQ).add(renderPos)
       camera.position.copy(localOff)
       const fwd = new THREE.Vector3(
         -Math.sin(input.camOrbitX) * 0.85,
         -input.camOrbitY * 0.65,
         -Math.cos(input.camOrbitX),
-      ).applyQuaternion(flight.q).add(camera.position)
-      camera.up.set(0, 1, 0).applyQuaternion(flight.q)
+      ).applyQuaternion(renderQ).add(camera.position)
+      camera.up.set(0, 1, 0).applyQuaternion(renderQ)
       camera.lookAt(fwd)
       return
     }
 
     camera.up.set(0, 1, 0)
     if (camMode === 2) {
-      // Dramatic Wingtip Action camera
-      localOff.set(6.4, 1.35, 1.65).applyQuaternion(flight.q).add(flight.pos)
+      localOff.set(6.4, 1.35, 1.65).applyQuaternion(renderQ).add(renderPos)
       camera.position.copy(localOff)
-      camera.lookAt(flight.pos.x, flight.pos.y + 0.3, flight.pos.z)
+      camera.lookAt(renderPos.x, renderPos.y + 0.3, renderPos.z)
       return
     }
 
-    if (camMode === 3) {
-      // Underwater Reef & Fish Showcase camera (dips right beneath nearby Bay/River surface!)
-      const wy = ocean.sampleWave(flight.pos.x, flight.pos.z, time)
-      const bed = height(flight.pos.x, flight.pos.z)
+    if (camMode === 3 && ocean) {
+      const wy = ocean.sampleWave(renderPos.x, renderPos.z, time)
+      const bed = height(renderPos.x, renderPos.z)
       if (bed < -1.1) {
-        desiredCam.set(flight.pos.x + Math.sin(time * 0.25) * 12, Math.max(bed + 1.1, wy - 2.4), flight.pos.z + Math.cos(time * 0.25) * 12)
-        desiredLook.set(flight.pos.x, Math.max(bed + 0.8, wy - 2.2), flight.pos.z)
+        desiredCam.set(renderPos.x + Math.sin(time * 0.25) * 12, Math.max(bed + 1.1, wy - 2.4), renderPos.z + Math.cos(time * 0.25) * 12)
+        desiredLook.set(renderPos.x, Math.max(bed + 0.8, wy - 2.2), renderPos.z)
         camera.position.lerp(desiredCam, 1 - Math.exp(-dt * 5))
         camera.lookAt(desiredLook)
         return
       }
     }
 
-    // Smooth Dynamic Chase Camera (widens slightly during Jet Afterburner!)
+    // Gimbal-lock-free aircraft-anchored chase camera:
+    // Smooths angular yaw & climb pitch relative to `renderPos`, so camera distance NEVER jitters at 30 Hz!
     const isJet = flight.profile.isJet
-    const dist = (isJet ? 17.5 : 14.2) + (flight.boostActive ? 3.2 : 0)
-    const elev = (isJet ? 4.2 : 3.8) + input.camOrbitY * 8.5
-    const yawBack = new THREE.Euler(0, -flight.yaw + input.camOrbitX, 0, 'YXZ')
-    localOff.set(0, elev, dist).applyEuler(yawBack).add(flight.pos)
-    // Prevent camera clipping underground (allow dipping underwater if plane is on water & user orbits low!)
-    const minGround = height(localOff.x, localOff.z) + 1.1
-    localOff.y = Math.max(localOff.y, minGround)
+    fwdTmp.set(0, 0, -1).applyQuaternion(renderQ)
+    const horizLen = Math.hypot(fwdTmp.x, fwdTmp.z)
+    if (horizLen > 0.08) {
+      const targetYaw = Math.atan2(-fwdTmp.x, -fwdTmp.z)
+      let dy = targetYaw - chaseYawSmooth
+      while (dy > Math.PI) dy -= Math.PI * 2
+      while (dy < -Math.PI) dy += Math.PI * 2
+      chaseYawSmooth += dy * (1 - Math.exp(-dt * 6.8))
+    }
+    const climbAngle = Math.asin(THREE.MathUtils.clamp(fwdTmp.y, -0.92, 0.92))
+    chasePitchSmooth += (climbAngle * 0.48 - chasePitchSmooth) * (1 - Math.exp(-dt * 6.2))
 
-    camPosSmooth.lerp(localOff, 1 - Math.exp(-dt * 9.5))
-    desiredLook.set(flight.pos.x, flight.pos.y + 0.75, flight.pos.z).addScaledVector(flight.vel, 0.045)
-    camLookSmooth.lerp(desiredLook, 1 - Math.exp(-dt * 14))
+    const dist = (isJet ? 16.8 : 13.8) + (flight.boostActive ? 2.4 : 0)
+    const wantElev = (isJet ? 3.8 : 3.4) + input.camOrbitY * 8.2 - Math.sin(chasePitchSmooth) * dist * 0.55
+    chaseElevSmooth += (wantElev - chaseElevSmooth) * (1 - Math.exp(-dt * 8.5))
 
-    const targetFov = 62 + Math.min(16, (flight.tas / (isJet ? 340 : 140)) * 11) + (flight.boostActive ? 4.5 : 0)
+    const az = chaseYawSmooth - input.camOrbitX
+    const horizDist = Math.cos(chasePitchSmooth * 0.5) * dist
+    const camX = renderPos.x + Math.sin(az) * horizDist
+    const camZ = renderPos.z + Math.cos(az) * horizDist
+    const minGround = height(camX, camZ) + 1.15
+    const camY = Math.max(minGround, renderPos.y + chaseElevSmooth)
+
+    camera.position.set(camX, camY, camZ)
+    desiredLook.set(
+      renderPos.x - Math.sin(chaseYawSmooth) * 2.2,
+      renderPos.y + 0.68 + Math.sin(chasePitchSmooth) * 1.6,
+      renderPos.z - Math.cos(chaseYawSmooth) * 2.2,
+    )
+    camera.lookAt(desiredLook)
+
+    const targetFov = 60 + Math.min(14, (flight.tas / (isJet ? 340 : 140)) * 10) + (flight.boostActive ? 3.8 : 0)
     if (Math.abs(camera.fov - targetFov) > 0.05) {
-      camera.fov += (targetFov - camera.fov) * (1 - Math.exp(-dt * 5))
+      camera.fov += (targetFov - camera.fov) * (1 - Math.exp(-dt * 4.5))
       camera.updateProjectionMatrix()
     }
-    camera.position.copy(camPosSmooth)
-    camera.lookAt(camLookSmooth)
   }
 
-  // ---------------- Main Simulation & Render Loop ----------------
+  // ---------------- Start Live 60 FPS Render Loop Immediately ----------------
   let lastT = performance.now() * 0.001
   let simAcc = 0
-  let readyUnlocked = false
 
-  // Warm initial world around Airport
-  terrain.update(flight.pos, 0)
-  jungle.update(0, flight.pos, atmosphere.weather)
-  sky.update(0.016, 0, flight.pos, atmosphere.weather, rendererApi)
-  sky.refreshEnvironment(true)
-
+  let slowFrameStreak = 0
   function scheduleNext() {
-    if (rendererApi.isSoftware) setTimeout(() => requestAnimationFrame(frame), playing ? 160 : 280)
-    else requestAnimationFrame(frame)
+    if (rendererApi.isSoftware || slowFrameStreak >= 18) {
+      setTimeout(() => requestAnimationFrame(frame), playing ? 180 : 250)
+    } else {
+      requestAnimationFrame(frame)
+    }
   }
 
   function frame(nowMs) {
-    scheduleNext()
+    const t0 = performance.now()
     const t = nowMs * 0.001
     const dt = Math.min(0.05, Math.max(0.001, t - lastT))
     lastT = t
 
-    if (!readyUnlocked) {
-      const tr = terrain.ready()
-      setLoad(0.92 + tr * 0.08, tr < 0.75 ? 'Meshing Bengal terrain chunks in Web Workers…' : `Ready (${rendererApi.backend})`)
-      if (tr >= 0.75 || t > 3.2) {
-        readyUnlocked = true
-        const flyBtn = $('fly')
-        if (flyBtn) { flyBtn.disabled = false; flyBtn.textContent = 'Take Off' }
-        setLoad(1, `Ready • ${rendererApi.backend} • ${quality.label()}`)
-      }
-    }
-
     atmosphere.breathe(dt)
     const input = controls.sample(dt, flight.gas)
+    const hStep = 0.01 // 100 Hz rigid-body substeps
 
-    if (playing) {
+    if (playing && worldLoaded) {
       flight.gas = input.gas
       simAcc = Math.min(simAcc + dt, 0.08)
-      const hStep = 0.01 // 100 Hz rigid-body substeps
       while (simAcc >= hStep) {
+        prevPos.copy(flight.pos)
+        prevQ.copy(flight.q)
         const events = flight.step(hStep, input)
         for (const ev of events) {
           if (ev.type === 'touchdown' || ev.type === 'splash') {
@@ -393,32 +575,47 @@ async function boot() {
         }
         simAcc -= hStep
       }
+      const alpha = THREE.MathUtils.clamp(simAcc / hStep, 0, 1)
+      renderPos.lerpVectors(prevPos, flight.pos, alpha)
+      renderQ.slerpQuaternions(prevQ, flight.q, alpha)
+
       if (flight.stall > 0.55) {
         audio.stallBeep()
         controls.vibrate(12, 220)
       }
       audio.update(flight, dt)
+    } else {
+      renderPos.copy(flight.pos)
+      renderQ.copy(flight.q)
     }
 
-    activeModel().animate(flight, dt, t)
+    activeModel().animate(flight, dt, t, {
+      playing,
+      night: sky ? sky.uNight.value : 0,
+      underwater: underwater ? underwater.isUnderwater : false,
+    })
     updateCamera(dt, t, input)
 
-    // Update all world, ocean, underwater, jungle, wildlife & sky subsystems
-    terrain.update(camera.position, t)
-    sky.update(dt, t, flight.pos, atmosphere.weather, rendererApi)
-    ocean.update(t, camera.position, flight, atmosphere.weather)
-    underwater.update(dt, t, camera.position)
-    jungle.update(t, camera.position, atmosphere.weather)
-    wildlife.update(dt, t, camera.position)
-    const gatePassed = structures.update(dt, t, flight.pos, sky.isNight, ocean.sampleWave)
-    if (gatePassed) {
-      audio.chime()
-      controls.vibrate([14, 24, 22])
-      hud.showTip(`Gate ${structures.activeGate}/${structures.gates.length}!`)
+    if (worldLoaded) {
+      terrain.update(camera.position, t)
+      sky.update(dt, t, renderPos, atmosphere.weather, rendererApi)
+      ocean.update(t, camera.position, flight, atmosphere.weather)
+      underwater.update(dt, t, camera.position)
+      jungle.update(t, camera.position, atmosphere.weather)
+      wildlife.update(dt, t, camera.position)
+      const gatePassed = structures.update(dt, t, renderPos, sky.isNight, ocean.sampleWave)
+      if (gatePassed) {
+        audio.chime()
+        controls.vibrate([14, 24, 22])
+        hud.showTip(`Gate ${structures.activeGate}/${structures.gates.length}!`)
+      }
+    } else {
+      previewSky.position.copy(camera.position)
+      structures.update(dt, t, renderPos, false, null)
     }
 
-    if (quality.update(dt)) rendererApi.resize(camera)
-    hud.update(dt, flight, quality, rendererApi.backend, structures.nextGatePos())
+    if (!rendererApi.isSoftware && slowFrameStreak < 18 && quality.update(dt)) rendererApi.resize(camera)
+    if (playing) hud.update(dt, flight, quality, rendererApi.backend, structures.nextGatePos())
 
     try {
       rendererApi.render(scene, camera)
@@ -427,25 +624,188 @@ async function boot() {
       if (fEl) fEl.setAttribute('title', 'ERR: ' + String(err?.message || err))
       console.error(err)
     }
-  }
-
-  const origErr = console.error
-  console.error = (...args) => {
-    const fEl = $('fps')
-    if (fEl && !fEl.getAttribute('title')) fEl.setAttribute('title', 'CONSOLE_ERR: ' + args.map(String).join(' ').slice(0, 240))
-    origErr.apply(console, args)
+    const workMs = performance.now() - t0
+    if (workMs > 130) {
+      slowFrameStreak = Math.min(25, slowFrameStreak + 1)
+      if (slowFrameStreak === 18) {
+        // Sustained software CPU rasterizer fallback only (never triggered by brief hardware GPU shader compilation!)
+        rendererApi.pipeline = null
+        rendererApi.renderer.shadowMap.enabled = false
+        quality.scale = 0.52
+        rendererApi.resize(camera)
+        if (terrain) terrain.setMinSize(512)
+      }
+    } else if (workMs < 55) {
+      slowFrameStreak = 0
+    }
+    scheduleNext()
   }
 
   requestAnimationFrame(frame)
 
-  // Register Service Worker for offline PWA caching
+  // ---------------- Build Full 3D World From Cached Browser Storage ----------------
+  async function initializeWorldFromCache() {
+    updateInstallUi({
+      pct: 100,
+      downloadedBytes: TOTAL_ASSET_BYTES,
+      totalBytes: TOTAL_ASSET_BYTES,
+      remainingBytes: 0,
+      etaSec: 'Preparing 3D shaders…',
+      note: 'Loading saved PBR textures, 2K HDRI & 3D wildlife from browser storage…',
+    })
+
+    // Remove temporary 0-MB preview sky & lights before mounting full dynamic SkySystem
+    scene.remove(previewSky, previewSun, previewSun.target, previewHemi)
+    previewSky.dispose()
+
+    sky = await createSkySystem({ scene, renderer: rendererApi.renderer, camera, quality })
+    terrain = await createTerrain({
+      scene,
+      quality,
+      sky,
+      onProgress: (p) => updateInstallUi({
+        pct: 100,
+        downloadedBytes: TOTAL_ASSET_BYTES,
+        totalBytes: TOTAL_ASSET_BYTES,
+        remainingBytes: 0,
+        etaSec: 'Building Bengal terrain…',
+        note: `Decoding saved PBR terrain arrays (${Math.round(p * 100)}%)…`,
+      }),
+    })
+    if (rendererApi.isSoftware) terrain.setMinSize(512)
+    ocean = await createOcean({ scene, quality, sky })
+    underwater = await createUnderwater({ scene, quality, sky, ocean })
+    ;[jungle, wildlife] = await Promise.all([
+      createJungle({ scene, quality, sky }),
+      createWildlife({ scene, quality }),
+    ])
+
+    // Warm initial terrain chunks around Airport Runway 36
+    terrain.update(flight.pos, 0)
+    jungle.update(0, flight.pos, atmosphere.weather)
+    sky.update(0.016, 0, flight.pos, atmosphere.weather, rendererApi)
+    sky.refreshEnvironment(true)
+
+    const tStart = performance.now()
+    while (terrain.ready() < 0.72 && performance.now() - tStart < 1800) {
+      terrain.update(flight.pos, (performance.now() - tStart) * 0.001)
+      await new Promise((r) => setTimeout(r, 45))
+    }
+
+    worldLoaded = true
+    updateInstallUi({
+      pct: 100,
+      downloadedBytes: TOTAL_ASSET_BYTES,
+      totalBytes: TOTAL_ASSET_BYTES,
+      remainingBytes: 0,
+      etaSec: `Offline Ready • ${rendererApi.backend}`,
+      note: `✓ Installed in browser (${formatMB(TOTAL_ASSET_BYTES)}) • Stays saved for instant offline play`,
+    })
+
+    if (installBtn) installBtn.hidden = true
+    if (flyBtn) {
+      flyBtn.hidden = false
+      flyBtn.disabled = false
+      flyBtn.textContent = '▶ Play'
+    }
+    if (spawnBar) spawnBar.hidden = false
+  }
+
+  // ---------------- Persistent Install -> Play Orchestration ----------------
+  updateInstallUi({ indeterminate: true, etaSec: 'Checking browser cache…', note: 'Checking saved game assets…' })
+  const status = await checkInstallStatus()
+
+  if (status.installed) {
+    // Already installed in browser! Skip Install button and go straight to Play!
+    if (installBtn) installBtn.hidden = true
+    await initializeWorldFromCache()
+  } else {
+    // Show dedicated Install button with exact MB, %, remaining MB, and ETA support
+    const remBytes = Math.max(0, status.totalBytes - status.cachedBytes)
+    const initPct = (status.cachedBytes / Math.max(1, status.totalBytes)) * 100
+    updateInstallUi({
+      pct: initPct,
+      downloadedBytes: status.cachedBytes,
+      totalBytes: status.totalBytes,
+      remainingBytes: remBytes,
+      etaSec: status.cachedBytes > 0 ? 'Partial install saved' : 'Tap Install to download',
+      note: status.cachedBytes > 0
+        ? `${formatMB(status.cachedBytes)} already saved in browser • Tap Resume to finish installing.`
+        : `One-time ${formatMB(status.totalBytes)} asset install • Saved permanently in browser storage.`,
+    })
+    if (installBtn) {
+      installBtn.hidden = false
+      installBtn.disabled = false
+      installBtn.textContent = status.cachedBytes > 0
+        ? `⬇ Resume Install (${formatMB(remBytes)} left)`
+        : `⬇ Install Game (${formatMB(status.totalBytes)})`
+    }
+    if (flyBtn) flyBtn.hidden = true
+    if (spawnBar) spawnBar.hidden = true
+
+    let installing = false
+    installBtn?.addEventListener('click', async () => {
+      if (installing) return
+      installing = true
+      installBtn.disabled = true
+      installBtn.textContent = 'Installing assets…'
+      updateInstallUi({
+        pct: (status.cachedBytes / Math.max(1, status.totalBytes)) * 100,
+        downloadedBytes: status.cachedBytes,
+        totalBytes: status.totalBytes,
+        remainingBytes: remBytes,
+        etaSec: 'Starting download…',
+        note: 'Downloading CC0 2K PBR terrain, foliage, HDRI & 3D wildlife into browser cache…',
+      })
+
+      try {
+        await installGameAssets({
+          onProgress(p) {
+            installBtn.textContent = `Installing… ${Math.round(p.pct)}%`
+            updateInstallUi({
+              pct: p.pct,
+              downloadedBytes: p.downloadedBytes,
+              totalBytes: p.totalBytes,
+              remainingBytes: p.remainingBytes,
+              speedBps: p.speedBps,
+              etaSec: p.etaSec,
+              note: `Saving to browser (${p.doneFiles}/${p.totalFiles} files) • Stays cached permanently`,
+            })
+          },
+        })
+        await initializeWorldFromCache()
+      } catch (err) {
+        console.error('Asset install interrupted:', err)
+        const latest = await checkInstallStatus()
+        const left = Math.max(0, latest.totalBytes - latest.cachedBytes)
+        installing = false
+        installBtn.disabled = false
+        installBtn.textContent = `↻ Retry Install (${formatMB(left)} left)`
+        updateInstallUi({
+          pct: (latest.cachedBytes / Math.max(1, latest.totalBytes)) * 100,
+          downloadedBytes: latest.cachedBytes,
+          totalBytes: latest.totalBytes,
+          remainingBytes: left,
+          etaSec: 'Connection paused',
+          note: `Saved ${formatMB(latest.cachedBytes)} so far. Tap Retry Install to resume where you left off.`,
+        })
+      }
+    })
+  }
+
+  // Register Service Worker for offline PWA shell caching
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
     navigator.serviceWorker.register('./sw.js').catch(() => {})
+    navigator.serviceWorker.addEventListener('message', (ev) => {
+      if (ev.data?.type === 'CS_SW_PING' && ev.ports?.[0]) {
+        ev.ports[0].postMessage({ cache: ev.data.cache, playing })
+      }
+    })
   }
 }
 
 boot().catch((err) => {
   console.error('CloudyStorm boot error:', err)
   const note = document.getElementById('loadNote')
-  if (note) note.textContent = 'Renderer error: ' + (err?.message || err)
+  if (note) note.textContent = 'Startup error: ' + (err?.message || err)
 })

@@ -13,7 +13,7 @@ import {
   smoothstep, clamp, fract, step,
 } from 'three/tsl'
 import { height, vegetation, villageProximity } from '../world/map.js'
-import { assetUrl } from '../core/textures.js'
+import { assetUrl, loadCachedGLTF } from '../core/textures.js'
 
 function tagColor(geo, r, g, b, legFlag = 0) {
   const n = geo.attributes.position.count
@@ -143,7 +143,7 @@ export async function createWildlife({ scene, quality }) {
   // Helper: convert a morph-animated Three.js glTF asset into a 1-draw-call GPU-animated InstancedMesh!
   async function loadMorphInstanced(file, count, flapRate, targetScale) {
     try {
-      const gltf = await loader.loadAsync(assetUrl(`models/${file}`))
+      const gltf = await loadCachedGLTF(loader, assetUrl(`models/${file}`))
       let mesh = null
       gltf.scene.traverse((o) => { if (o.isMesh && !mesh) mesh = o })
       if (!mesh) return null
@@ -218,7 +218,7 @@ export async function createWildlife({ scene, quality }) {
 
   async function loadStaticGlbInstanced(file, count, targetScale) {
     try {
-      const gltf = await loader.loadAsync(assetUrl(`models/${file}`))
+      const gltf = await loadCachedGLTF(loader, assetUrl(`models/${file}`))
       let found = null
       gltf.scene.updateMatrixWorld(true)
       gltf.scene.traverse((o) => { if (o.isMesh && !found) found = o })

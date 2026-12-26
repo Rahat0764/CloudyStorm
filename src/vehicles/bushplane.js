@@ -194,23 +194,23 @@ export function buildAircraft(scene,craft){
  const wingRegTex=createRegistrationTexture('S2-CS1','#102a45')
  const sideRegTex=createRegistrationTexture('S2-CS1','#fdf6e6')
 
- const coat=(color,roughness=.24,metalness=.10,useBump=true)=>new T.MeshPhysicalMaterial({
-  color,roughness,metalness,clearcoat:.92,clearcoatRoughness:.09,
-  bumpMap:useBump?bump:null,bumpScale:.0045,side:T.DoubleSide,
+ const coat=(color,roughness=.19,metalness=.14,useBump=true)=>new T.MeshPhysicalMaterial({
+  color,roughness,metalness,clearcoat:.96,clearcoatRoughness:.06,envMapIntensity:1.38,
+  bumpMap:useBump?bump:null,bumpScale:.0042,side:T.DoubleSide,
  })
- const ivory=coat(0xfcf4e3,.24,.08)
- const crimson=coat(0xbd281e,.22,.14)
- const navy=coat(0x102a46,.22,.18)
- const gold=coat(0xe4ad56,.26,.52,false)
- const chrome=new T.MeshPhysicalMaterial({color:0xdde3ea,metalness:.92,roughness:.12,clearcoat:.6})
- const brushed=new T.MeshStandardMaterial({color:0x9ea5ad,metalness:.74,roughness:.30})
- const carbon=new T.MeshStandardMaterial({color:0x1c222b,metalness:.22,roughness:.52})
+ const ivory=coat(0xfaf2e1,.20,.10)
+ const crimson=coat(0xb8241b,.18,.18)
+ const navy=coat(0x0e2640,.18,.22)
+ const gold=coat(0xe4ad56,.22,.58,false)
+ const chrome=new T.MeshPhysicalMaterial({color:0xe2e8ef,metalness:.94,roughness:.09,clearcoat:.8,envMapIntensity:1.45})
+ const brushed=new T.MeshStandardMaterial({color:0x9ea5ad,metalness:.76,roughness:.28,envMapIntensity:1.25})
+ const carbon=new T.MeshStandardMaterial({color:0x191f28,metalness:.24,roughness:.48})
  const rubber=new T.MeshStandardMaterial({color:0xffffff,map:tyreTex,bumpMap:tyreTex,bumpScale:.018,roughness:.88,metalness:.04})
  if(!tyreTex)rubber.color.setHex(0x1b1e24)
  const leather=new T.MeshStandardMaterial({color:0x5b3b28,roughness:.76,metalness:.04})
  const glass=new T.MeshPhysicalMaterial({
-  color:0x1b3a52,roughness:.06,metalness:.08,clearcoat:1,clearcoatRoughness:.04,
-  transparent:true,opacity:.38,side:T.DoubleSide,depthWrite:false,
+  color:0x163248,roughness:.04,metalness:.14,clearcoat:1,clearcoatRoughness:.03,envMapIntensity:1.6,
+  transparent:true,opacity:.42,side:T.DoubleSide,depthWrite:false,
  })
 
  function add(geo,mat,x=0,y=0,z=0,parent=craft,shadow=true){
@@ -554,7 +554,8 @@ export function buildAircraft(scene,craft){
  let flapPos=0,vortexAcc=0
  const tipTmp=new V(),prevTipTmp=new V()
 
- function spawnTouchdownSmoke(vel){
+ function spawnTouchdownSmoke(s){
+  const vel=s?.vel||s
   for(const side of [-1,1])for(let k=0;k<3;k++){
    tipTmp.set(.996*side+(k-1)*.12,-1.46,-.81).applyQuaternion(craft.quaternion).add(craft.position)
    const p=puffs[puffIdx=(puffIdx+1)%PUFFS]
@@ -563,10 +564,20 @@ export function buildAircraft(scene,craft){
   }
  }
 
- function animate({dt,clock,playing,gas,elevator=0,aileron=0,rudder=0,flapsDown=false,gload=1,ias=0,night=0,dusk=0,agl=100,onWater=false,underwater=false,vel=null}){
+ function animate(s,dtArg=0.016,clockArg=0,env={}){
+  const dt=Number.isFinite(dtArg)?dtArg:(s?.dt||0.016)
+  const clock=Number.isFinite(clockArg)?clockArg:(s?.clock||0)
+  const playing=env.playing!==undefined?env.playing:(s?.playing!==undefined?s.playing:true)
+  const night=env.night||s?.night||0
+  const dusk=env.dusk||s?.dusk||0
+  const underwater=!!(env.underwater||s?.underwater)
+  const gas=s?.boostActive?1:clamp(s?.gas||0,0,1)
+  const elevator=s?.elevator||0,aileron=s?.aileron||0,rudder=s?.rudder||0
+  const wantFlap=s?.flapPos!==undefined?s.flapPos:(s?.flapsDown?1:0)
+  const gload=s?.gload??1,ias=s?.ias||0,onWater=!!s?.onWater,vel=s?.vel||null
+
   // Smooth hydraulic flap actuator (0..1 over ~0.9s)
-  const wantFlap=flapsDown?1:0
-  flapPos+=clamp(wantFlap-flapPos,-dt*1.25,dt*1.25)
+  flapPos+=clamp(wantFlap-flapPos,-dt*1.6,dt*1.6)
   for(const f of flaps){
    f.pivot.rotation.x=flapPos*.56 // 32 deg downward deflection
    f.pivot.position.y=f.baseY-flapPos*.045
@@ -584,12 +595,12 @@ export function buildAircraft(scene,craft){
   }
   throttleKnob.rotation.x=-.45+gas*.85
 
-  // Propeller rotation & ambient-shaded motion-blur crossfade (never glows in the dark!)
-  const rpm=playing?(16+gas*38):10
-  prop.rotation.z+=dt*rpm
-  propDisc.rotation.z-=dt*7.3
-  const blur=playing?clamp((gas-.08)*1.25,0,1):.15
-  discMat.opacity=.025+.10*blur
+  // Propeller rotation & ambient-shaded motion-blur crossfade
+  const rpm=playing?(18+gas*42):12
+  prop.rotation.z=(prop.rotation.z+dt*rpm)%tau
+  propDisc.rotation.z=(propDisc.rotation.z-dt*7.3)%tau
+  const blur=playing?clamp((gas-.06)*1.25,.12,1):.18
+  discMat.opacity=.03+.11*blur
   const propLit=clamp(1-night*.82-dusk*.24,.16,1)
   discMat.color.setRGB(propLit,propLit,propLit)
   for(const b of blades)b.scale.z=1-.45*blur

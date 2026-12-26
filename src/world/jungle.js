@@ -16,7 +16,7 @@ import {
   cameraPosition, vec3, float, mix, sin, cos, smoothstep, clamp, dot, max, pow, normalize,
 } from 'three/tsl'
 import { height, vegetation } from './map.js'
-import { loadTexture, assetUrl } from '../core/textures.js'
+import { loadTexture, loadCachedGLTF, assetUrl } from '../core/textures.js'
 
 // Build a cupped 3D crossed-rosette of photo-scanned leaf-spray cards with spherized normals!
 function makeLeafClusterCards(cx, cy, cz, radius, cardCount, rng) {
@@ -49,8 +49,8 @@ function makeLeafClusterCards(cx, cy, cz, radius, cardCount, rng) {
       const vz = pos.getZ(v) - cz
       const len = Math.hypot(vx, vy, vz) || 1
       nrm.setXYZ(v, vx / len, Math.max(0.18, vy / len), vz / len)
-      // Bottom/inner leaves darker (AO), top/outer crown brighter
-      const ao = THREE.MathUtils.clamp(0.45 + 0.55 * ((pos.getY(v) - (cy - radius)) / (radius * 2)), 0.35, 1.05)
+      // Bottom/inner leaves darker (STRADA-style deep interior AO), top/outer crown sun-kissed
+      const ao = THREE.MathUtils.clamp(0.28 + 0.74 * ((pos.getY(v) - (cy - radius)) / (radius * 2)), 0.24, 1.04)
       aoArr[v * 2] = ao
       aoArr[v * 2 + 1] = pos.getY(v) // height for wind sway
     }
@@ -208,11 +208,13 @@ function buildFarCanopyImpostor() {
 }
 
 export async function createJungle({ scene, quality, sky }) {
-  const [barkDiff, barkNor, palmDiff, palmNor, leafSpray] = await Promise.all([
+  const [barkDiff, barkNor, palmDiff, palmNor, rockDiff, rockNor, leafSpray] = await Promise.all([
     loadTexture(assetUrl('tex/bark_diff.jpg'), { srgb: true }),
     loadTexture(assetUrl('tex/bark_nor.jpg'), { srgb: false }),
     loadTexture(assetUrl('tex/palmbark_diff.jpg'), { srgb: true }),
     loadTexture(assetUrl('tex/palmbark_nor.jpg'), { srgb: false }),
+    loadTexture(assetUrl('tex/rock_diff.jpg'), { srgb: true }),
+    loadTexture(assetUrl('tex/rock_nor.jpg'), { srgb: false }),
     loadTexture(assetUrl('tex/canopy_spray.png'), { srgb: true, repeat: false }),
   ])
   barkDiff.repeat.set(1.5, 4)
@@ -229,18 +231,21 @@ export async function createJungle({ scene, quality, sky }) {
 
   // ---------------- TSL Materials ----------------
   const barkMat = new THREE.MeshStandardMaterial({
-    map: barkDiff, normalMap: barkNor, roughness: 0.88, metalness: 0.0,
+    map: barkDiff, normalMap: barkNor, roughness: 0.86, metalness: 0.0,
   })
   const palmBarkMat = new THREE.MeshStandardMaterial({
-    map: palmDiff, normalMap: palmNor, roughness: 0.85, metalness: 0.0,
+    map: palmDiff, normalMap: palmNor, roughness: 0.82, metalness: 0.0,
+  })
+  const rockMat = new THREE.MeshStandardMaterial({
+    map: rockDiff, normalMap: rockNor, roughness: 0.68, metalness: 0.04,
   })
 
-  // Photo-scanned RGBA leaf-bough shader with wind sway, subsurface sun backlight & interior AO!
+  // Photo-scanned RGBA leaf-bough shader with wind sway, subsurface sun backlight & deep interior AO!
   const makeCanopyMaterial = (castAlpha = 0.36) => {
     const m = new THREE.MeshStandardNodeMaterial({
       side: THREE.DoubleSide,
       alphaTest: castAlpha,
-      roughness: 0.62,
+      roughness: 0.48, // waxy tropical leaves catch sky & sun specular highlights!
       metalness: 0.0,
     })
     const uv1 = attribute('uv1', 'vec2')
@@ -256,12 +261,11 @@ export async function createJungle({ scene, quality, sky }) {
     })()
 
     m.colorNode = Fn(() => {
-      const ao = clamp(uv1.x, 0.35, 1.08)
-      let base = texSample.rgb.mul(ao)
-      // Subsurface warm yellow-green translucency when looking towards the Sun through the jungle canopy!
+      const ao = clamp(uv1.x, 0.24, 1.05)
+      let base = texSample.rgb.mul(vec3(0.84, 0.92, 0.78)).mul(ao)
       const V = normalize(cameraPosition.sub(positionWorld))
-      const back = pow(max(dot(V, sky.uSunDir), 0.0), 3.2).mul(float(1.0).sub(sky.uNight))
-      base = base.add(vec3(0.26, 0.38, 0.06).mul(back).mul(ao))
+      const back = pow(max(dot(V, sky.uSunDir), 0.0), 3.6).mul(float(1.0).sub(sky.uNight))
+      base = base.add(vec3(0.22, 0.32, 0.05).mul(back).mul(ao))
       return base
     })()
 
@@ -272,9 +276,9 @@ export async function createJungle({ scene, quality, sky }) {
   const canopyMat = makeCanopyMaterial(0.35)
   const farCanopyMat = makeCanopyMaterial(0.32)
 
-  // Pinnate feather palm frond TSL material (procedural leaflet alpha cutouts + wind sway)
+  // Pinnate feather palm frond TSL material
   const palmFrondMat = new THREE.MeshStandardNodeMaterial({
-    side: THREE.DoubleSide, alphaTest: 0.4, roughness: 0.52,
+    side: THREE.DoubleSide, alphaTest: 0.4, roughness: 0.45,
   })
   {
     const uv1 = attribute('uv1', 'vec2')
@@ -284,14 +288,13 @@ export async function createJungle({ scene, quality, sky }) {
       return positionLocal.add(vec3(sin(ph).mul(0.45).mul(h).mul(uWind), cos(ph.mul(1.3)).mul(0.12).mul(h), cos(ph).mul(0.35).mul(h).mul(uWind)))
     })()
     palmFrondMat.colorNode = Fn(() => {
-      const ao = clamp(uv1.x, 0.45, 1.05)
+      const ao = clamp(uv1.x, 0.38, 1.05)
       const midrib = smoothstep(0.08, 0.0, uv().x.sub(0.5).abs())
-      const frondGreen = mix(vec3(0.16, 0.40, 0.11), vec3(0.34, 0.54, 0.18), midrib)
+      const frondGreen = mix(vec3(0.12, 0.33, 0.09), vec3(0.28, 0.46, 0.14), midrib)
       return frondGreen.mul(ao)
     })()
     palmFrondMat.opacityNode = Fn(() => {
-      // Feather-pinnate leaflet gaps along the frond edges!
-      const side = uv().x.sub(0.5).abs().mul(2.0) // 0 at midrib, 1 at outer edge
+      const side = uv().x.sub(0.5).abs().mul(2.0)
       const stripe = sin(uv().y.mul(88.0).sub(side.mul(6.5))).mul(0.5).add(0.5)
       const coreKeep = smoothstep(0.28, 0.08, side)
       return clamp(stripe.add(coreKeep), 0.0, 1.0)
@@ -306,12 +309,26 @@ export async function createJungle({ scene, quality, sky }) {
   const bushGeo = buildUndergrowthBush()
   const farGeo = buildFarCanopyImpostor()
 
+  // Faceted boulder geometry with organic craggy displacement for hills, cliffs & riverbanks
+  const boulderGeo = new THREE.DodecahedronGeometry(1.0, 1)
+  {
+    const bp = boulderGeo.attributes.position
+    const rng = makeRng(6161)
+    for (let i = 0; i < bp.count; i++) {
+      const x = bp.getX(i), y = bp.getY(i), z = bp.getZ(i)
+      const warp = 0.82 + 0.32 * Math.sin(x * 3.1 + z * 2.4) + (rng() - 0.5) * 0.08
+      bp.setXYZ(i, x * warp * 1.25, y * warp * 0.72, z * warp * 1.15)
+    }
+    boulderGeo.computeVertexNormals()
+  }
+
   const vegScale = quality.settings.vegetation
   const maxBanyan = Math.round(1100 * vegScale)
   const maxMangrove = Math.round(1800 * vegScale)
   const maxMango = Math.round(2200 * vegScale)
   const maxPalm = Math.round(1300 * vegScale)
   const maxBush = Math.round(3200 * vegScale)
+  const maxBoulder = Math.round(900 * vegScale)
   const maxFar = Math.round(7500 * vegScale)
 
   function makePair(proto, woodM, leafM, maxN, castShadow = true) {
@@ -334,27 +351,30 @@ export async function createJungle({ scene, quality, sky }) {
 
   const bushInst = new THREE.InstancedMesh(bushGeo, canopyMat, maxBush)
   bushInst.castShadow = false; bushInst.receiveShadow = true; bushInst.frustumCulled = false; bushInst.count = 0
+  const boulderInst = new THREE.InstancedMesh(boulderGeo, rockMat, maxBoulder)
+  boulderInst.castShadow = true; boulderInst.receiveShadow = true; boulderInst.frustumCulled = false; boulderInst.count = 0
   const farInst = new THREE.InstancedMesh(farGeo, farCanopyMat, maxFar)
   farInst.castShadow = false; farInst.receiveShadow = true; farInst.frustumCulled = false; farInst.count = 0
   const white = new THREE.Color(1, 1, 1)
   for (let i = 0; i < maxBush; i++) bushInst.setColorAt(i, white)
   for (let i = 0; i < maxFar; i++) farInst.setColorAt(i, white)
-  group.add(bushInst, farInst)
+  group.add(bushInst, boulderInst, farInst)
 
-  // Load real CC0 Poly Haven 3D scanned tropical undergrowth plants (fern_02 & calathea_orbifolia_01)
-  const maxScannedPlants = Math.max(80, Math.round(950 * vegScale))
+  // Load real CC0 Poly Haven 3D scanned tropical undergrowth plants from persistent Cache Storage!
+  // Capped to a close hero ring (high-poly 16k-tri photogrammetry meshes) so mobile GPUs stay at 60 FPS!
+  const maxScannedPlants = vegScale < 0.5 ? 24 : Math.min(96, Math.round(76 * vegScale))
   let fernInst = null, calatheaInst = null
   const gltfLoader = new GLTFLoader()
   async function loadScannedPlant(file) {
     try {
-      const gltf = await gltfLoader.loadAsync(assetUrl(`models/${file}`))
+      const gltf = await loadCachedGLTF(gltfLoader, assetUrl(`models/${file}`))
       const geos = []
       let firstMat = null
       gltf.scene.updateMatrixWorld(true)
       gltf.scene.traverse((o) => {
         if (!o.isMesh) return
         if (!firstMat) firstMat = o.material
-        const g = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone()
+        const g = o.geometry.clone()
         if (!g.attributes.normal) g.computeVertexNormals()
         for (const k of Object.keys(g.attributes)) {
           if (k !== 'position' && k !== 'normal' && k !== 'uv') g.deleteAttribute(k)
@@ -363,11 +383,13 @@ export async function createJungle({ scene, quality, sky }) {
         geos.push(g)
       })
       if (!geos.length || !firstMat) return null
-      const merged = mergeGeometries(geos, false)
+      const allIndexed = geos.every((g) => !!g.index)
+      const normGeos = allIndexed ? geos : geos.map((g) => (g.index ? g.toNonIndexed() : g))
+      const merged = mergeGeometries(normGeos, false)
       const mat = new THREE.MeshStandardMaterial({
         map: firstMat.map || null,
         normalMap: firstMat.normalMap || null,
-        roughness: 0.68,
+        roughness: 0.56,
         side: THREE.DoubleSide,
         alphaTest: 0.35,
       })
@@ -399,7 +421,7 @@ export async function createJungle({ scene, quality, sky }) {
   function rebuildNearForest(cx, cz) {
     lastNearX = cx; lastNearZ = cz
     banyanPool.i = mangrovePool.i = mangoPool.i = palmPool.i = 0
-    let bi = 0, fernIdx = 0, calIdx = 0
+    let bi = 0, fernIdx = 0, calIdx = 0, rockIdx = 0
 
     // Dense 3D multi-layer forest scaled by quality tier
     const nearRadius = Math.round(1050 * Math.min(1.15, Math.max(0.62, Math.sqrt(quality.settings.vegetation))))
@@ -420,13 +442,28 @@ export async function createJungle({ scene, quality, sky }) {
         const wy = height(wx, wz)
         if (wy < 0.25) continue
 
+        // Scatter normal-mapped PBR rock boulders on hillsides, cliffs & rocky shorelines
+        if (rockIdx < maxBoulder && d2 < 780 * 780 && ((wy > 22 && (h & 7) === 0) || (wy < 3.2 && wy > 0.3 && (h & 31) === 0))) {
+          const rx = wx + (r2 - 0.5) * 11
+          const rz = wz - (r1 - 0.5) * 11
+          const ry = height(rx, rz)
+          if (ry > 0.1) {
+            const rsc = (wy > 45 ? 1.6 : 0.85) + r1 * (wy > 45 ? 2.8 : 1.35)
+            dummy.position.set(rx, ry - rsc * 0.22, rz)
+            dummy.rotation.set(r2 * 0.5, r1 * 6.28, r1 * 0.4)
+            dummy.scale.set(rsc * (0.85 + r2 * 0.4), rsc * (0.65 + r1 * 0.45), rsc)
+            dummy.updateMatrix()
+            boulderInst.setMatrixAt(rockIdx++, dummy.matrix)
+          }
+        }
+
         const veg = vegetation(wx, wz, wy)
         const totalDensity = Math.max(veg.mangrove * 1.35, veg.jungle * 1.28, veg.palm * 0.95, veg.bamboo * 0.9, veg.tea * 0.85)
         const prob = ((h >>> 8) & 0xff) / 255
         if (prob > totalDensity) continue
 
         const yaw = r1 * Math.PI * 2
-        tint.setHSL(0.24 + (r2 - 0.5) * 0.07, 0.75 + r1 * 0.35, 0.42 + r2 * 0.22)
+        tint.setHSL(0.24 + (r2 - 0.5) * 0.06, 0.58 + r1 * 0.28, 0.34 + r2 * 0.20)
 
         const putTree = (pool, scaleMin, scaleSpan, ySink = -0.15) => {
           if (pool.i >= pool.maxN) return
@@ -454,7 +491,7 @@ export async function createJungle({ scene, quality, sky }) {
             dummy.scale.set(1.45, 0.68, 1.45)
             dummy.updateMatrix()
             bushInst.setMatrixAt(bi, dummy.matrix)
-            tint.setHSL(0.26, 0.95, 0.48 + r2 * 0.12)
+            tint.setHSL(0.25, 0.72, 0.38 + r2 * 0.12)
             bushInst.setColorAt(bi, tint)
             bi++
           }
@@ -476,7 +513,7 @@ export async function createJungle({ scene, quality, sky }) {
               dummy.scale.set(usc, usc * (0.75 + r2 * 0.45), usc)
               dummy.updateMatrix()
               bushInst.setMatrixAt(bi, dummy.matrix)
-              tint.setHSL(0.25 + (r1 - 0.5) * 0.06, 0.85, 0.36 + r2 * 0.2)
+              tint.setHSL(0.25 + (r1 - 0.5) * 0.05, 0.68, 0.30 + r2 * 0.18)
               bushInst.setColorAt(bi, tint)
               bi++
             }
@@ -510,6 +547,8 @@ export async function createJungle({ scene, quality, sky }) {
     bushInst.count = bi
     bushInst.instanceMatrix.needsUpdate = true
     if (bushInst.instanceColor) bushInst.instanceColor.needsUpdate = true
+    boulderInst.count = rockIdx
+    boulderInst.instanceMatrix.needsUpdate = true
     if (fernInst) { fernInst.count = fernIdx; fernInst.instanceMatrix.needsUpdate = true }
     if (calatheaInst) { calatheaInst.count = calIdx; calatheaInst.instanceMatrix.needsUpdate = true }
   }

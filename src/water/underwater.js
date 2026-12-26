@@ -13,7 +13,7 @@ import {
   vec2, vec3, float, mix, sin, cos, smoothstep, clamp, pow, length,
 } from 'three/tsl'
 import { height, coastZ } from '../world/map.js'
-import { assetUrl } from '../core/textures.js'
+import { assetUrl, loadCachedGLTF } from '../core/textures.js'
 
 function safeMerge(parts) {
   const norm = parts.map((g) => {
@@ -320,10 +320,10 @@ export async function createUnderwater({ scene, quality, sky, ocean }) {
   }
   group.add(hilsaInst)
 
-  // Async load real CC0 Khronos BarramundiFish.glb (Bengal Bhetki mach!)
+  // Async load real CC0 Khronos BarramundiFish.glb (Bengal Bhetki mach!) from Cache Storage
   const bhetkiCount = Math.round(110 * densityScale)
   let bhetkiInst = null
-  new GLTFLoader().load(assetUrl('models/BarramundiFish.glb'), (gltf) => {
+  loadCachedGLTF(new GLTFLoader(), assetUrl('models/BarramundiFish.glb')).then((gltf) => {
     let foundMesh = null
     gltf.scene.traverse((o) => { if (o.isMesh && !foundMesh) foundMesh = o })
     if (!foundMesh) return
@@ -350,7 +350,7 @@ export async function createUnderwater({ scene, quality, sky, ocean }) {
     bhetkiInst = new THREE.InstancedMesh(geo, mat, bhetkiCount)
     bhetkiInst.frustumCulled = false
     group.add(bhetkiInst)
-  }, undefined, () => {})
+  }).catch(() => {})
 
   // Boids schools state (14 schools orbiting underwater around active water zones)
   const schoolCenters = Array.from({ length: 14 }, (_, i) => ({

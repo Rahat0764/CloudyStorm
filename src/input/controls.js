@@ -304,6 +304,8 @@ export function createControls({ onToggleFlaps, onSwitchAircraft, onCycleCamera,
   }
 
   // ---------------- Main Per-Frame Sample ----------------
+  let smoothPitch = 0, smoothRoll = 0, smoothYaw = 0
+
   function sample(dt, currentGas) {
     const padOut = pollGamepad(dt)
 
@@ -320,8 +322,9 @@ export function createControls({ onToggleFlaps, onSwitchAircraft, onCycleCamera,
     let gRoll = 0, gPitch = 0
     if (cfg.gyro && hasGyroEvent && gyroBasePitch !== null) {
       const t = readTiltAxes()
-      gRoll = clamp(((t.roll - gyroBaseRoll) / 28) * cfg.gyroSens, -1, 1)
-      gPitch = clamp(((t.pitch - gyroBasePitch) / 24) * cfg.gyroSens, -1, 1)
+      const dzTilt = (deg) => Math.abs(deg) < 1.2 ? 0 : deg - Math.sign(deg) * 1.2
+      gRoll = clamp((dzTilt(t.roll - gyroBaseRoll) / 27) * cfg.gyroSens, -1, 1)
+      gPitch = clamp((dzTilt(t.pitch - gyroBasePitch) / 23) * cfg.gyroSens, -1, 1)
     }
 
     let nextGas = currentGas
@@ -333,17 +336,27 @@ export function createControls({ onToggleFlaps, onSwitchAircraft, onCycleCamera,
     const lever = document.getElementById('lever')
     if (lever) lever.style.top = `${18 + (1 - nextGas) * 70}%`
 
-    const pitch = clamp((padOut ? padOut.pitch : 0) + kPitch + joyY + gPitch, -1, 1)
-    const roll = clamp((padOut ? padOut.roll : 0) + kRoll + joyX + gRoll, -1, 1)
-    const yaw = clamp((padOut ? padOut.yaw : 0) + kYaw + (touchRudR ? 1 : 0) - (touchRudL ? 1 : 0), -1, 1)
+    const rawPitch = clamp((padOut ? padOut.pitch : 0) + kPitch + joyY + gPitch, -1, 1)
+    const rawRoll = clamp((padOut ? padOut.roll : 0) + kRoll + joyX + gRoll, -1, 1)
+    const rawYaw = clamp((padOut ? padOut.yaw : 0) + kYaw + (touchRudR ? 1 : 0) - (touchRudL ? 1 : 0), -1, 1)
+
+    // Fast low-pass filter kills mobile touch digitizer & gyro sensor micro-tremor without input lag
+    const ease = 1 - Math.exp(-Math.max(0.001, dt) * (cfg.gyro ? 16 : 24))
+    smoothPitch += (rawPitch - smoothPitch) * ease
+    smoothRoll += (rawRoll - smoothRoll) * ease
+    smoothYaw += (rawYaw - smoothYaw) * ease
+    if (Math.abs(smoothPitch) < 1e-4 && rawPitch === 0) smoothPitch = 0
+    if (Math.abs(smoothRoll) < 1e-4 && rawRoll === 0) smoothRoll = 0
+    if (Math.abs(smoothYaw) < 1e-4 && rawYaw === 0) smoothYaw = 0
+
     const boost = !!(kBoost || touchBoost || padOut?.boost)
     const brake = !!(kBrake || touchBrake || padOut?.brake)
 
     return {
       gas: nextGas,
-      pitch,
-      roll,
-      yaw,
+      pitch: smoothPitch,
+      roll: smoothRoll,
+      yaw: smoothYaw,
       flaps: state.flaps,
       boost,
       brake,

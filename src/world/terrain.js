@@ -1,10 +1,11 @@
-// Streaming quadtree terrain with Web Worker meshing and a TSL splat material
-// (real CC0 photo-scanned textures, two-scale anti-tiling, paddy-plot detail,
-// wet shorelines). Covers the whole map plus a far ring to the horizon.
+// Streaming quadtree terrain with Web Worker meshing and a high-contrast 7-layer PBR TSL shader:
+// - Real CC0 photo-scanned diffuse & normal arrays (sand, grass, mud, rock, forest, snow, dirt)
+// - STRADA-grade wet monsoon puddles, flooded reflective paddy plots & wet tidal shorelines
+// - Deep cliff rock strata, slope/crevice ambient occlusion & low-lying valley mist.
 import * as THREE from 'three/webgpu'
 import {
   Fn, attribute, texture, positionWorld, normalWorld, cameraPosition, transformNormalToView,
-  vec2, vec3, float, int, mix, smoothstep, fract, floor, sin, dot, max, min,
+  vec2, vec3, float, int, mix, smoothstep, clamp, fract, floor, sin, dot, max, min,
   mx_fractal_noise_float, uniform, normalize, step,
 } from 'three/tsl'
 import { loadTextureArray, assetUrl } from '../core/textures.js'
@@ -17,22 +18,25 @@ function makeIndex(n) {
   let k = 0
   for (let j = 0; j < g - 1; j++) for (let i = 0; i < g - 1; i++) {
     const a = j * g + i, b = a + 1, c = a + g, d = c + 1
-    // alternate diagonal for nicer shading
     if ((i + j) & 1) { idx[k++] = a; idx[k++] = c; idx[k++] = b; idx[k++] = b; idx[k++] = c; idx[k++] = d }
     else { idx[k++] = a; idx[k++] = c; idx[k++] = d; idx[k++] = a; idx[k++] = d; idx[k++] = b }
   }
   return new THREE.BufferAttribute(idx, 1)
 }
 
-export async function createTerrain({ scene, quality, onProgress }) {
-  // ---------------- material ----------------
-  const layers = ['sand', 'grass', 'mud', 'rock', 'forest', 'snow']
+export async function createTerrain({ scene, quality, sky, onProgress }) {
+  // 7 CC0 PBR texture layers: 0 sand, 1 grass, 2 mud, 3 rock, 4 forest, 5 snow, 6 dirt
+  const layers = ['sand', 'grass', 'mud', 'rock', 'forest', 'snow', 'dirt']
   const td = quality.settings.terrainDetail
-  const size = td < 0.8 ? 512 : td >= 1.0 ? 2048 : 1024
+  const size = td < 0.82 ? 512 : td >= 1.15 ? 2048 : 1024
   let p0 = 0, p1 = 0
   const [diff, nor] = await Promise.all([
-    loadTextureArray(layers.map(l => assetUrl(`tex/${l}_diff.jpg`)), { size, srgb: true, onProgress: p => { p0 = p; onProgress?.((p0 + p1) / 2) } }),
-    loadTextureArray(layers.map(l => assetUrl(`tex/${l}_nor.jpg`)), { size, srgb: false, onProgress: p => { p1 = p; onProgress?.((p0 + p1) / 2) } }),
+    loadTextureArray(layers.map((l) => assetUrl(`tex/${l}_diff.jpg`)), {
+      size, srgb: true, onProgress: (p) => { p0 = p; onProgress?.((p0 + p1) / 2) },
+    }),
+    loadTextureArray(layers.map((l) => assetUrl(`tex/${l}_nor.jpg`)), {
+      size, srgb: false, onProgress: (p) => { p1 = p; onProgress?.((p0 + p1) / 2) },
+    }),
   ])
 
   const uTime = uniform(0)
@@ -42,61 +46,99 @@ export async function createTerrain({ scene, quality, onProgress }) {
 
   const shading = Fn(() => {
     const wp = positionWorld.xz
+    const wy = positionWorld.y
     const dist = positionWorld.distance(cameraPosition)
-    const far = smoothstep(60.0, 1400.0, dist)
-    const uvA = wp.div(7.0)
-    const uvB = wp.div(43.0).add(vec2(0.37, 0.11))
-    const sample = (tex, layer) => mix(texture(tex, uvA).depth(int(layer)), texture(tex, uvB).depth(int(layer)), far.mul(0.55).add(0.25))
+    const far = smoothstep(75.0, 1600.0, dist)
+    const uvA = wp.div(6.2)
+    const uvB = wp.div(41.0).add(vec2(0.37, 0.11))
+    const sample = (tex, layer) => mix(texture(tex, uvA).depth(int(layer)), texture(tex, uvB).depth(int(layer)), far.mul(0.56).add(0.22))
+
     const wSand = sA.x, wGrass = sA.y, wMud = sA.z, wRock = sA.w
     const wForest = sB.x, wPaddy = sB.y, wSnow = sB.z, wet = sB.w
 
-    // macro variation kills visible tiling from altitude
-    const macro = mx_fractal_noise_float(vec3(wp.div(900.0), 0.0), 3, 2.0, 0.5).mul(0.5).add(0.5)
-    const micro = mx_fractal_noise_float(vec3(wp.div(60.0), 1.0), 2, 2.0, 0.5).mul(0.5).add(0.5)
+    const macro = mx_fractal_noise_float(vec3(wp.div(820.0), 0.0), 3, 2.0, 0.5).mul(0.5).add(0.5)
+    const micro = mx_fractal_noise_float(vec3(wp.div(38.0), 1.0), 2, 2.0, 0.5).mul(0.5).add(0.5)
+    const puddleNoise = mx_fractal_noise_float(vec3(wp.div(19.0), 2.3), 2, 2.0, 0.5).mul(0.5).add(0.5)
 
-    const cSand = sample(diff, 0).rgb
-    const cGrass = sample(diff, 1).rgb.mul(mix(vec3(0.78, 0.95, 0.62), vec3(1.05, 1.08, 0.8), macro))
-    const cMud = sample(diff, 2).rgb.mul(0.85)
-    const cRock = sample(diff, 3).rgb
-    const cForest = sample(diff, 4).rgb.mul(vec3(0.75, 0.9, 0.62))
-    const cSnow = sample(diff, 5).rgb
+    // Natural alluvial soil / dirt veins in transition banks & foothills
+    const dirtMask = smoothstep(0.58, 0.86, micro).mul(wGrass.add(wForest.mul(0.5))).mul(0.38)
 
-    // Paddy fields: plots with bunds, varied crop stage, some flooded
-    const plot = wp.div(vec2(46.0, 31.0))
+    const cSand = sample(diff, 0).rgb.mul(vec3(0.96, 0.92, 0.84))
+    const cDirt = sample(diff, 6).rgb.mul(vec3(0.88, 0.78, 0.68))
+    const cGrassRaw = sample(diff, 1).rgb.mul(mix(vec3(0.58, 0.82, 0.42), vec3(0.88, 0.96, 0.62), macro))
+    const cGrass = mix(cGrassRaw, cDirt, dirtMask)
+    const cMud = sample(diff, 2).rgb.mul(vec3(0.76, 0.72, 0.66))
+
+    // Geological strata & dark crevice contrast on Chittagong / Himalayan cliff faces
+    const strata = sin(wy.mul(0.42).add(macro.mul(5.0))).mul(0.14).add(0.88)
+    const cRock = sample(diff, 3).rgb.mul(vec3(0.78, 0.80, 0.82)).mul(strata)
+    const cForest = sample(diff, 4).rgb.mul(vec3(0.52, 0.74, 0.42))
+    const cSnow = sample(diff, 5).rgb.mul(1.04)
+
+    // Bengal Paddy Fields: irrigated plots, earthen bunds, crop stages & mirror-flooded rice plots
+    const plot = wp.div(vec2(44.0, 29.0))
     const cell = floor(plot)
     const h = fract(sin(dot(cell, vec2(127.1, 311.7))).mul(43758.5453))
     const f = fract(plot)
-    const bund = max(smoothstep(0.035, 0.0, min(f.x, f.y)), smoothstep(0.965, 1.0, max(f.x, f.y)))
-    const young = vec3(0.32, 0.55, 0.12), ripe = vec3(0.62, 0.58, 0.18), lush = vec3(0.2, 0.46, 0.1)
+    const bund = max(smoothstep(0.038, 0.0, min(f.x, f.y)), smoothstep(0.962, 1.0, max(f.x, f.y)))
+    const young = vec3(0.24, 0.48, 0.10), ripe = vec3(0.54, 0.50, 0.15), lush = vec3(0.14, 0.38, 0.08)
     const crop = mix(mix(lush, young, smoothstep(0.2, 0.6, h)), ripe, smoothstep(0.82, 0.97, h))
-    const rows = sin(wp.x.mul(2.4).add(h.mul(6.0))).mul(0.5).add(0.5).mul(0.18).add(0.82)
-    const flooded = step(0.9, fract(h.mul(7.13))).mul(float(1.0).sub(far))
-    let cPaddy = cGrass.mul(0.35).add(crop.mul(0.75)).mul(rows)
-    cPaddy = mix(cPaddy, vec3(0.16, 0.22, 0.2), flooded.mul(0.7))
-    cPaddy = mix(cPaddy, cMud.mul(0.9), bund.mul(0.85))
+    const rows = sin(wp.x.mul(2.5).add(h.mul(6.0))).mul(0.5).add(0.5).mul(0.18).add(0.82)
+    const flooded = step(0.78, fract(h.mul(7.13))).mul(float(1.0).sub(far.mul(0.8)))
+    let cPaddy = cGrassRaw.mul(0.28).add(crop.mul(0.76)).mul(rows)
+    cPaddy = mix(cPaddy, vec3(0.10, 0.16, 0.15), flooded.mul(0.76))
+    cPaddy = mix(cPaddy, cDirt.mul(0.85), bund.mul(0.88))
 
     let col = cSand.mul(wSand).add(cGrass.mul(wGrass)).add(cMud.mul(wMud)).add(cRock.mul(wRock))
       .add(cForest.mul(wForest)).add(cPaddy.mul(wPaddy)).add(cSnow.mul(wSnow))
-    col = col.mul(micro.mul(0.18).add(0.91))
-    // wet shoreline darkening
-    col = col.mul(float(1.0).sub(wet.mul(0.42)))
+
+    // Slope & canopy-floor ambient occlusion for rich STRADA-like 3D terrain depth
+    const slopeSteep = float(1.0).sub(clamp(normalWorld.y, 0.0, 1.0))
+    const cavityAo = clamp(float(1.0).sub(slopeSteep.mul(0.45)).sub(wForest.mul(0.20)).mul(micro.mul(0.24).add(0.86)), 0.42, 1.06)
+    col = col.mul(cavityAo)
+
+    // Wet shoreline & monsoon puddle darkening
+    const puddle = smoothstep(0.64, 0.86, puddleNoise).mul(wet.mul(0.75).add(wMud.mul(0.45)))
+    col = col.mul(float(1.0).sub(wet.mul(0.38)).sub(puddle.mul(0.18)))
+
+    // Subtle low-lying valley & mountain-base mist at distance (STRADA Lago di Sera atmospheric depth)
+    if (sky?.uFogColor) {
+      const valleyBand = smoothstep(95.0, 6.0, wy).mul(smoothstep(1100.0, 6800.0, dist)).mul(0.34)
+      col = mix(col, sky.uFogColor.mul(1.06), valleyBand)
+    }
     return col
   })
 
+  // Micro-modulated roughness: flooded paddy plots, tidal mud puddles & wet sand reflect real HDRI sky!
   const roughness = Fn(() => {
+    const wp = positionWorld.xz
+    const dist = positionWorld.distance(cameraPosition)
+    const far = smoothstep(80.0, 1600.0, dist)
     const wet = sB.w
-    const r = sA.x.mul(0.92).add(sA.y.mul(0.88)).add(sA.z.mul(0.62)).add(sA.w.mul(0.8)).add(sB.x.mul(0.92)).add(sB.y.mul(0.8)).add(sB.z.mul(0.45))
-    return mix(r, 0.3, wet.mul(0.7))
+    const puddleNoise = mx_fractal_noise_float(vec3(wp.div(19.0), 2.3), 2, 2.0, 0.5).mul(0.5).add(0.5)
+    const puddle = smoothstep(0.64, 0.86, puddleNoise).mul(wet.mul(0.85).add(sA.z.mul(0.5)))
+
+    const plot = wp.div(vec2(44.0, 29.0))
+    const h = fract(sin(dot(floor(plot), vec2(127.1, 311.7))).mul(43758.5453))
+    const f = fract(plot)
+    const inPlot = step(0.04, min(f.x, f.y)).mul(step(max(f.x, f.y), 0.96))
+    const floodedPaddy = step(0.78, fract(h.mul(7.13))).mul(sB.y).mul(inPlot).mul(float(1.0).sub(far.mul(0.75)))
+
+    const baseR = sA.x.mul(0.86).add(sA.y.mul(0.84)).add(sA.z.mul(0.46)).add(sA.w.mul(0.62))
+      .add(sB.x.mul(0.88)).add(sB.y.mul(0.78)).add(sB.z.mul(0.42))
+    let r = mix(baseR, float(0.11), clamp(wet.mul(0.72).add(puddle), 0.0, 0.92))
+    r = mix(r, float(0.07), floodedPaddy.mul(0.88))
+    return clamp(r, 0.06, 0.95)
   })
 
   const normal = Fn(() => {
     const wp = positionWorld.xz
     const dist = positionWorld.distance(cameraPosition)
-    const strength = float(1.0).sub(smoothstep(40.0, 900.0, dist)).mul(0.9)
-    const uvA = wp.div(7.0)
+    const strength = float(1.0).sub(smoothstep(45.0, 1250.0, dist)).mul(1.38)
+    const uvA = wp.div(6.2)
     const n = (layer) => texture(nor, uvA).depth(int(layer)).xyz.mul(2.0).sub(1.0)
-    const tn = n(0).mul(sA.x).add(n(1).mul(sA.y)).add(n(2).mul(sA.z)).add(n(3).mul(sA.w)).add(n(4).mul(sB.x).add(n(1).mul(sB.y))).add(n(5).mul(sB.z))
-    // UDN blend around the geometric world normal (terrain is mostly horizontal)
+    const tn = n(0).mul(sA.x).add(n(1).mul(sA.y)).add(n(2).mul(sA.z)).add(n(3).mul(sA.w).mul(1.35))
+      .add(n(4).mul(sB.x)).add(n(1).mul(sB.y)).add(n(5).mul(sB.z))
     const gn = normalWorld
     const pert = normalize(vec3(gn.x.add(tn.x.mul(strength)), gn.y, gn.z.sub(tn.y.mul(strength))))
     return transformNormalToView(pert)
@@ -104,7 +146,7 @@ export async function createTerrain({ scene, quality, onProgress }) {
 
   material.colorNode = shading()
   material.roughnessNode = roughness()
-  material.metalnessNode = float(0)
+  material.metalnessNode = float(0.02)
   material.normalNode = normal()
 
   // ---------------- streaming quadtree ----------------
@@ -113,15 +155,15 @@ export async function createTerrain({ scene, quality, onProgress }) {
   const index = makeIndex(N)
   const workers = []
   const nW = Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 4) - 1))
-  const pending = new Map() // id -> chunk
-  let nextId = 1, rr = 0
+  const pending = new Map()
+  let nextId = 1
   for (let i = 0; i < nW; i++) {
     const w = new Worker(new URL('./terrain.worker.js', import.meta.url), { type: 'module' })
     w.onmessage = (e) => onChunk(e.data)
     w.busy = 0
     workers.push(w)
   }
-  const chunks = new Map() // key -> {x0,z0,size,mesh,state}
+  const chunks = new Map()
   const keyOf = (x0, z0, s) => `${x0},${z0},${s}`
 
   function request(c) {
@@ -140,8 +182,8 @@ export async function createTerrain({ scene, quality, onProgress }) {
     const geo = new THREE.BufferGeometry()
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3))
     geo.setAttribute('normal', new THREE.BufferAttribute(nrm, 3))
-    geo.setAttribute('splatA', new THREE.BufferAttribute(a, 4, true))
-    geo.setAttribute('splatB', new THREE.BufferAttribute(b, 4, true))
+    geo.setAttribute('splatA', new THREE.BufferAttribute(a, 4))
+    geo.setAttribute('splatB', new THREE.BufferAttribute(b, 4))
     geo.setIndex(index)
     const hs = c.size / 2
     geo.boundingBox = new THREE.Box3(new THREE.Vector3(-hs, minY, -hs), new THREE.Vector3(hs, maxY, hs))
@@ -180,7 +222,6 @@ export async function createTerrain({ scene, quality, onProgress }) {
     const leaves = []
     desiredLeaves(leaves, -ROOT / 2, -ROOT / 2, ROOT)
     desired = new Set()
-    // closest first
     leaves.sort((a, b) => Math.hypot(a[0] + a[2] / 2 - cam.x, a[1] + a[2] / 2 - cam.z) - Math.hypot(b[0] + b[2] / 2 - cam.x, b[1] + b[2] / 2 - cam.z))
     for (const [x0, z0, s] of leaves) {
       const k = keyOf(x0, z0, s)
@@ -191,7 +232,6 @@ export async function createTerrain({ scene, quality, onProgress }) {
       if (c.state === 'new' && pending.size < nW * 6) request(c)
     }
     apply()
-    // evict old unused chunks
     if (chunks.size > 600) {
       const old = [...chunks.entries()].filter(([k, c]) => !desired.has(k) && !(c.mesh && c.mesh.visible) && c.state !== 'pending').sort((a, b) => a[1].used - b[1].used)
       for (const [k, c] of old.slice(0, chunks.size - 500)) {
@@ -201,18 +241,17 @@ export async function createTerrain({ scene, quality, onProgress }) {
     }
   }
   function apply() {
-    const want = [...desired].map(k => chunks.get(k))
-    // old visible chunks stay until everything replacing them is ready
+    const want = [...desired].map((k) => chunks.get(k))
     const blockers = []
     for (const c of chunks.values()) {
       if (!c.mesh || !c.mesh.visible || desired.has(keyOf(c.x0, c.z0, c.size))) continue
-      const repl = want.filter(w => overlaps(w, c))
-      if (repl.length && repl.every(w => w.state === 'ready')) c.mesh.visible = false
+      const repl = want.filter((w) => overlaps(w, c))
+      if (repl.length && repl.every((w) => w.state === 'ready')) c.mesh.visible = false
       else blockers.push(c)
     }
     for (const w of want) {
       if (w.state !== 'ready') continue
-      w.mesh.visible = !blockers.some(b => overlaps(b, w))
+      w.mesh.visible = !blockers.some((b) => overlaps(b, w))
     }
   }
 

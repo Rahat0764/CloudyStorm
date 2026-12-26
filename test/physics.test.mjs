@@ -1,9 +1,11 @@
 // Headless verification suite for CloudyStorm v2:
 // 1. Organized Bengal map biomes (Airport flat runway, Bay of Bengal ocean depth,
 //    Sundarbans mangrove islands & tidal khals, Chittagong Hill Tracts elevation, villages)
-// 2. Upgraded Turbo-STOL Bush Plane speed (> 260 km/h cruise, > 400 km/h boost)
-// 3. New Bengal Delta Fast Jet speed (> 700 km/h cruise, > 1,100 km/h afterburner)
-// 4. Amphibious Gerstner wave buoyancy & Never-Crash Landing Guardian
+// 2. Upgraded Turbo-STOL Bush Plane speed (> 380 km/h boost)
+// 3. New Bengal Delta Fast Jet speed (> 1,050 km/h afterburner)
+// 4. Zero-Jitter Climb & Liftoff Stability (0 wheel-bounce re-contacts on liftoff,
+//    0 Landing Guardian false triggers while climbing over waves, 0 high-speed pitch flutter)
+// 5. Amphibious Gerstner wave buoyancy & Never-Crash Landing Guardian
 import assert from 'node:assert/strict'
 import { height, vegetation, AIRPORT, villages } from '../src/world/map.js'
 import { createAtmosphere, createFlight } from '../src/sim/physics.js'
@@ -17,7 +19,6 @@ assert.ok(maxHill > 450, `Chittagong Hill Tracts must have 450m+ elevated ridges
 assert.ok(height(12600, -4200) < -5, 'Kaptai Lake valley must be submerged')
 assert.ok(villages().length >= 20, 'Delta plains should populate deterministic Bangladeshi villages')
 
-// Check Sundarbans has mangrove density on islands
 let foundMangrove = false
 for (let x = -11000; x <= -6000; x += 250) {
   const h = height(x, 5500)
@@ -27,7 +28,7 @@ assert.ok(foundMangrove, 'Sundarbans region must produce mangrove vegetation on 
 
 // 2. Physics checks: Upgraded Bush STOL speed
 const atmosphere = createAtmosphere()
-const waveAt = (x, z) => 0.55 * Math.sin(x * 0.06 + z * 0.05)
+const waveAt = (x, z) => 0.85 * Math.sin(x * 0.18 + z * 0.22)
 const surface = (x, z) => Math.max(height(x, z), height(x, z) < -0.08 ? waveAt(x, z) : -1e9)
 const flight = createFlight({ height, surface, waveAt, atmosphere })
 
@@ -47,7 +48,42 @@ const jetBurnerKmh = flight.tas * 3.6
 console.log('✓ Bengal Delta Jet Afterburner Speed:', jetBurnerKmh.toFixed(0), 'km/h')
 assert.ok(jetBurnerKmh > 1050, `Expected Bengal Jet afterburner > 1050 km/h, got ${jetBurnerKmh}`)
 
-// 4. Amphibious Ocean Wave Buoyancy & Never-Crash Guardian check
+// 4. Zero-Jitter Climb & Liftoff Stability check (both Bush STOL & Bengal Jet, plus low climb over ocean waves)
+for (const ac of ['bush', 'jet']) {
+  flight.setAircraft(ac)
+  flight.reset(AIRPORT.x, AIRPORT.elev + (ac === 'jet' ? 1.31 : 1.26), AIRPORT.z + 1100, 0, 0)
+  flight.gas = ac === 'jet' ? 0.85 : 0.65
+  let pitchRateSignFlips = 0, prevWx = 0, guardDuringClimb = 0, groundBounces = 0, liftedOff = false
+  for (let i = 0; i < 1400; i++) {
+    const pitchCmd = i > 140 ? 0.75 : 0
+    flight.step(0.01, { pitch: pitchCmd, roll: 0, yaw: 0, flaps: false, boost: false, brake: false })
+    if (flight.ias > 22 && !flight.onGround) liftedOff = true
+    else if (liftedOff && flight.onGround) groundBounces++
+    if (liftedOff && flight.vel.y > 0.5) {
+      guardDuringClimb = Math.max(guardDuringClimb, flight.guard)
+      if (Math.abs(flight.w.x) > 0.025 && prevWx * flight.w.x < 0) pitchRateSignFlips++
+      if (Math.abs(flight.w.x) > 0.025) prevWx = flight.w.x
+    }
+  }
+  console.log(`✓ ${ac} Climb Stability: flips=${pitchRateSignFlips}, bounces=${groundBounces}, guard=${guardDuringClimb.toFixed(3)}, alt=${flight.pos.y.toFixed(1)}m`)
+  assert.ok(liftedOff, `${ac} must lift off cleanly`)
+  assert.equal(groundBounces, 0, `${ac} must lift off cleanly without runway bounce oscillation`)
+  assert.equal(guardDuringClimb, 0, `${ac} Landing Guardian must stay at 0 while climbing`)
+  assert.ok(pitchRateSignFlips <= 1, `${ac} must climb without pitch-rate oscillation, got ${pitchRateSignFlips} flips`)
+}
+
+// Low-altitude climb directly over rough Bay of Bengal Gerstner waves must NEVER trigger Landing Guardian shaking
+flight.setAircraft('bush')
+flight.reset(-2000, 8, 12000, 0, 58)
+flight.gas = 0.85
+let maxOceanClimbGuard = 0
+for (let i = 0; i < 600; i++) {
+  flight.step(0.01, { pitch: 0.45, roll: 0, yaw: 0, flaps: false, boost: false, brake: false })
+  if (flight.vel.y > 0) maxOceanClimbGuard = Math.max(maxOceanClimbGuard, flight.guard)
+}
+assert.equal(maxOceanClimbGuard, 0, 'Climbing low over Gerstner ocean waves must never trigger Landing Guardian')
+
+// 5. Amphibious Ocean Wave Buoyancy & Never-Crash Guardian check
 flight.setAircraft('bush')
 flight.reset(-2000, 18, 11500, 0, 38)
 flight.gas = 0.0

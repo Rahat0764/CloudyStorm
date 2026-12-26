@@ -7,20 +7,20 @@ import * as THREE from 'three/webgpu'
 
 export function buildBengalJet(scene, craft) {
   const hullMat = new THREE.MeshPhysicalMaterial({
-    color: 0xc5d0dc, roughness: 0.24, metalness: 0.55, clearcoat: 0.75, clearcoatRoughness: 0.14,
+    color: 0xc2cedb, roughness: 0.17, metalness: 0.66, clearcoat: 0.90, clearcoatRoughness: 0.08, envMapIntensity: 1.48,
   })
   const darkMat = new THREE.MeshStandardMaterial({
-    color: 0x262d36, roughness: 0.42, metalness: 0.62,
+    color: 0x222932, roughness: 0.36, metalness: 0.68, envMapIntensity: 1.25,
   })
   const accentGreen = new THREE.MeshPhysicalMaterial({
-    color: 0x006a4e, roughness: 0.26, metalness: 0.35, clearcoat: 0.7,
+    color: 0x006a4e, roughness: 0.20, metalness: 0.38, clearcoat: 0.88, clearcoatRoughness: 0.08, envMapIntensity: 1.38,
   })
   const accentRed = new THREE.MeshPhysicalMaterial({
-    color: 0xf42a41, roughness: 0.28, metalness: 0.25, clearcoat: 0.7,
+    color: 0xf42a41, roughness: 0.22, metalness: 0.28, clearcoat: 0.88, clearcoatRoughness: 0.08, envMapIntensity: 1.38,
   })
   const canopyMat = new THREE.MeshPhysicalMaterial({
-    color: 0x203a4f, roughness: 0.08, metalness: 0.15, transparent: true, opacity: 0.34,
-    clearcoat: 1.0, side: THREE.DoubleSide,
+    color: 0x163044, roughness: 0.04, metalness: 0.18, transparent: true, opacity: 0.38,
+    clearcoat: 1.0, clearcoatRoughness: 0.03, envMapIntensity: 1.65, side: THREE.DoubleSide,
   })
   const tyreMat = new THREE.MeshStandardMaterial({ color: 0x17191c, roughness: 0.85 })
 
@@ -208,45 +208,42 @@ export function buildBengalJet(scene, craft) {
   beacon.position.set(0, 0.72, 1.2)
   craft.add(strobeL, strobeR, beacon)
 
-  // ---------------- Wingtip Supersonic / High-G Vapour Trails & Touchdown Smoke ----------------
-  const TRAIL_N = 36
-  const trailGeo = new THREE.SphereGeometry(0.24, 6, 5)
-  const trailMat = new THREE.MeshBasicMaterial({ color: 0xf4f9ff, transparent: true, opacity: 0.34, depthWrite: false })
-  const trailMesh = new THREE.InstancedMesh(trailGeo, trailMat, TRAIL_N * 2)
-  trailMesh.frustumCulled = false
-  scene.add(trailMesh)
-  const trailPts = Array.from({ length: TRAIL_N * 2 }, () => ({ x: 0, y: -9999, z: 0, age: 99 }))
-  let trailCursor = 0, trailAcc = 0
-  const tipLocalL = new THREE.Vector3(-5.22, -0.02, 3.1)
-  const tipLocalR = new THREE.Vector3(5.22, -0.02, 3.1)
-  const tmpW = new THREE.Vector3()
-  const dummy = new THREE.Object3D()
-
-  function spawnTouchdownSmoke(s) {
-    for (let k = 0; k < 4; k++) {
-      const idx = (trailCursor++) % (TRAIL_N * 2)
-      trailPts[idx] = {
-        x: s.pos.x + (Math.random() - 0.5) * 2.8,
-        y: s.pos.y - 1.1,
-        z: s.pos.z + (Math.random() - 0.5) * 1.5,
-        age: 0,
-      }
+  // ---------------- Smooth Wingtip Supersonic / High-G Vapour Ribbons ----------------
+  const TRAIL_N = 34
+  const trailGroup = new THREE.Group()
+  scene.add(trailGroup)
+  const vortices = [-1, 1].map((side) => {
+    const arr = new Float32Array(TRAIL_N * 3)
+    const cols = new Float32Array(TRAIL_N * 3)
+    for (let i = 0; i < TRAIL_N; i++) {
+      const f = Math.pow(1 - i / (TRAIL_N - 1), 1.6)
+      cols[i * 3] = f * 0.94; cols[i * 3 + 1] = f * 0.97; cols[i * 3 + 2] = f
     }
-  }
+    const g = new THREE.BufferGeometry()
+    g.setAttribute('position', new THREE.BufferAttribute(arr, 3))
+    g.setAttribute('color', new THREE.BufferAttribute(cols, 3))
+    const line = new THREE.Line(g, new THREE.LineBasicMaterial({
+      vertexColors: true, transparent: true, opacity: 0, depthWrite: false,
+    }))
+    line.frustumCulled = false
+    trailGroup.add(line)
+    return { side, arr, g, line, init: false }
+  })
+  let trailAcc = 0
+  const tipTmp = new THREE.Vector3(), prevTip = new THREE.Vector3()
+
+  function spawnTouchdownSmoke() {}
 
   function animate(s, dt, t) {
-    // Control surface deflections
     for (const c of canards) c.piv.rotation.x = s.elevator * 0.42
     for (const e of elevons) e.piv.rotation.x = -s.elevator * 0.45 + e.s * s.aileron * 0.42
     for (const r of rudders) r.rotation.y = s.rudder * 0.45
 
-    // Smooth retractable landing gear (extends automatically below 28m AGL or < 52 m/s)
     const wantGear = (s.onGround || s.agl < 28 || s.ias < 52) ? 1 : 0
     gearDeploy += THREE.MathUtils.clamp(wantGear - gearDeploy, -dt * 1.8, dt * 1.8)
     gearGroup.visible = gearDeploy > 0.03
     gearGroup.scale.y = Math.max(0.05, gearDeploy)
 
-    // Afterburner & turbine glow
     const gas = s.boostActive ? 1.35 : s.gas
     abGroup.visible = gas > 0.18 && craft.visible
     if (abGroup.visible) {
@@ -257,44 +254,42 @@ export function buildBengalJet(scene, craft) {
       abCoreMat.opacity = s.boostActive ? 0.95 : 0.48
     }
 
-    // Strobe blink
     beacon.visible = (t % 1.1) < 0.09
 
-    // Emit high-G / high-speed wingtip vapour ribbons
+    // Smooth high-G / transonic wingtip condensation ribbons (only during manoeuvres or boost)
+    const wantOpacity = (craft.visible && s.airborne && (Math.abs(s.gload) > 1.85 || s.boostActive))
+      ? THREE.MathUtils.clamp((Math.abs(s.gload) - 1.5) * 0.35 + (s.boostActive ? 0.26 : 0), 0, 0.55)
+      : 0
     trailAcc += dt
-    if (craft.visible && s.airborne && (s.ias > 85 || Math.abs(s.gload) > 2.2) && trailAcc > 0.025) {
-      trailAcc = 0
-      craft.updateMatrixWorld()
-      for (const tip of [tipLocalL, tipLocalR]) {
-        tmpW.copy(tip).applyMatrix4(craft.matrixWorld)
-        trailPts[(trailCursor++) % (TRAIL_N * 2)] = { x: tmpW.x, y: tmpW.y, z: tmpW.z, age: 0 }
+    craft.updateMatrixWorld()
+    for (const v of vortices) {
+      tipTmp.set(v.side * 5.22, -0.02, 3.1).applyMatrix4(craft.matrixWorld)
+      prevTip.set(v.arr[0], v.arr[1], v.arr[2])
+      if (!v.init || craft.position.distanceToSquared(prevTip) > 1600) {
+        for (let i = 0; i < TRAIL_N; i++) {
+          v.arr[i * 3] = tipTmp.x; v.arr[i * 3 + 1] = tipTmp.y; v.arr[i * 3 + 2] = tipTmp.z
+        }
+        v.init = true
+      } else if (trailAcc >= 0.016) {
+        for (let i = TRAIL_N - 1; i > 0; i--) {
+          v.arr[i * 3] = v.arr[(i - 1) * 3]
+          v.arr[i * 3 + 1] = v.arr[(i - 1) * 3 + 1] - 0.01
+          v.arr[i * 3 + 2] = v.arr[(i - 1) * 3 + 2]
+        }
+        v.arr[0] = tipTmp.x; v.arr[1] = tipTmp.y; v.arr[2] = tipTmp.z
       }
+      v.g.attributes.position.needsUpdate = true
+      v.line.material.opacity += (wantOpacity - v.line.material.opacity) * Math.min(1, dt * 6)
+      v.line.visible = craft.visible && v.line.material.opacity > 0.015
     }
-    let any = false
-    for (let i = 0; i < TRAIL_N * 2; i++) {
-      const p = trailPts[i]
-      if (p.age < 0.85) {
-        any = true
-        p.age += dt
-        const k = p.age / 0.85
-        dummy.position.set(p.x, p.y, p.z)
-        dummy.scale.setScalar(Math.max(0.01, (0.35 + k * 1.45) * (1 - k)))
-      } else {
-        dummy.position.set(0, -9999, 0)
-        dummy.scale.setScalar(0.001)
-      }
-      dummy.updateMatrix()
-      trailMesh.setMatrixAt(i, dummy.matrix)
-    }
-    trailMesh.visible = any && craft.visible
-    if (any) trailMesh.instanceMatrix.needsUpdate = true
+    if (trailAcc >= 0.016) trailAcc = 0
   }
 
   return {
     animate,
     spawnTouchdownSmoke,
-    trailMesh,
-    setCockpit(on) { canopyMat.opacity = on ? 0.10 : 0.34 },
+    trailMesh: trailGroup,
+    setCockpit(on) { canopyMat.opacity = on ? 0.10 : 0.38 },
     cockpitEye: new THREE.Vector3(0, 0.58, -2.05),
   }
 }
