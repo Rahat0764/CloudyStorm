@@ -15,7 +15,7 @@ import {
   Fn, uniform, attribute, texture, uv, positionLocal, positionWorld, normalLocal,
   cameraPosition, vec3, float, mix, sin, cos, smoothstep, clamp, dot, max, pow, normalize,
 } from 'three/tsl'
-import { height, vegetation } from './map.js'
+import { height, vegetation, airportMask } from './map.js'
 import { loadTexture, loadCachedGLTF, assetUrl } from '../core/textures.js'
 
 // Build a cupped 3D crossed-rosette of photo-scanned leaf-spray cards with spherized normals!
@@ -440,14 +440,14 @@ export async function createJungle({ scene, quality, sky }) {
         const wx = (ix + r1) * cell
         const wz = (iz + r2) * cell
         const wy = height(wx, wz)
-        if (wy < 0.25) continue
+        if (wy < 0.6 || airportMask(wx, wz) > 0.01) continue
 
         // Scatter normal-mapped PBR rock boulders on hillsides, cliffs & rocky shorelines
         if (rockIdx < maxBoulder && d2 < 780 * 780 && ((wy > 22 && (h & 7) === 0) || (wy < 3.2 && wy > 0.3 && (h & 31) === 0))) {
           const rx = wx + (r2 - 0.5) * 11
           const rz = wz - (r1 - 0.5) * 11
           const ry = height(rx, rz)
-          if (ry > 0.1) {
+          if (ry > 0.1 && airportMask(rx, rz) <= 0.01) {
             const rsc = (wy > 45 ? 1.6 : 0.85) + r1 * (wy > 45 ? 2.8 : 1.35)
             dummy.position.set(rx, ry - rsc * 0.22, rz)
             dummy.rotation.set(r2 * 0.5, r1 * 6.28, r1 * 0.4)
@@ -458,7 +458,7 @@ export async function createJungle({ scene, quality, sky }) {
         }
 
         const veg = vegetation(wx, wz, wy)
-        const totalDensity = Math.max(veg.mangrove * 1.35, veg.jungle * 1.28, veg.palm * 0.95, veg.bamboo * 0.9, veg.tea * 0.85)
+        const totalDensity = Math.max(0.34, veg.mangrove * 1.35, veg.jungle * 1.28, veg.palm * 0.95, veg.bamboo * 0.9, veg.tea * 0.85)
         const prob = ((h >>> 8) & 0xff) / 255
         if (prob > totalDensity) continue
 
@@ -467,7 +467,7 @@ export async function createJungle({ scene, quality, sky }) {
 
         const putTree = (pool, scaleMin, scaleSpan, ySink = -0.15) => {
           if (pool.i >= pool.maxN) return
-          const sc = scaleMin + r2 * scaleSpan
+          const sc = (scaleMin + r2 * scaleSpan) * 1.75
           dummy.position.set(wx, wy + ySink, wz)
           dummy.rotation.set((r1 - 0.5) * 0.06, yaw, (r2 - 0.5) * 0.06)
           dummy.scale.set(sc * (0.9 + r1 * 0.22), sc, sc * (0.9 + r2 * 0.22))
@@ -505,7 +505,7 @@ export async function createJungle({ scene, quality, sky }) {
           const ux = wx + (r2 - 0.5) * 9.5
           const uz = wz + (r1 - 0.5) * 9.5
           const uy = height(ux, uz)
-          if (uy > 0.25) {
+          if (uy > 0.25 && airportMask(ux, uz) <= 0.01) {
             if (bi < maxBush) {
               dummy.position.set(ux, uy - 0.12, uz)
               dummy.rotation.set(0, yaw + 1.4, 0)
@@ -520,7 +520,7 @@ export async function createJungle({ scene, quality, sky }) {
             if (d2 < 320 * 320) {
               const fx = wx - (r1 - 0.5) * 8.0, fz = wz + (r2 - 0.5) * 8.0
               const fy = height(fx, fz)
-              if (fy > 0.25) {
+              if (fy > 0.25 && airportMask(fx, fz) <= 0.01) {
                 dummy.position.set(fx, fy - 0.04, fz)
                 dummy.rotation.set(0, yaw * 1.7, 0)
                 if ((h & 1) === 0 && fernInst && fernIdx < maxScannedPlants) {
@@ -572,7 +572,7 @@ export async function createJungle({ scene, quality, sky }) {
         const wx = (ix + r1) * cell
         const wz = (iz + r2) * cell
         const wy = height(wx, wz)
-        if (wy < 0.3) continue
+        if (wy < 0.3 || airportMask(wx, wz) > 0.01) continue
         const veg = vegetation(wx, wz, wy)
         const dens = Math.max(veg.mangrove * 1.35, veg.jungle * 1.3, veg.palm * 0.7)
         if (((h >>> 8) & 0xff) / 255 > dens) continue

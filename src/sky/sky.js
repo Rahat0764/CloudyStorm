@@ -28,6 +28,7 @@ export async function createSkySystem({ scene, renderer, camera, quality }) {
   const skyMesh = new SkyMesh()
   skyMesh.scale.setScalar(48000)
   skyMesh.frustumCulled = false
+  skyMesh.material.fog = false
   scene.add(skyMesh)
 
   const uNight = uniform(0)
@@ -66,7 +67,7 @@ export async function createSkySystem({ scene, renderer, camera, quality }) {
     const h2 = fract(sin(dot(cell, vec3(269.5, 183.3, 246.1))).mul(29431.8137))
     const jitter = vec3(h1.sub(0.5), h2.sub(0.5), fract(h1.add(h2)).sub(0.5)).mul(0.55)
     const d = length(f.sub(jitter))
-    const bright = smoothstep(0.972, 0.9995, h1)
+    const bright = smoothstep(0.95, 0.9995, h1)
     const twinkle = sin(uTime.mul(2.3).add(h2.mul(40.0))).mul(0.22).add(0.78)
     const star = smoothstep(0.16, 0.015, d).mul(bright).mul(twinkle).mul(smoothstep(0.02, 0.22, up))
     const starTint = mix(vec3(0.72, 0.84, 1.0), vec3(1.0, 0.93, 0.80), h2)
@@ -175,7 +176,10 @@ export async function createSkySystem({ scene, renderer, camera, quality }) {
         mode: 'practical',
         lightMargin: 280,
       })
-      csm.camera = camera
+      // Do NOT assign csm.camera here: CSMShadowNode.setup() only runs its
+      // _init() (which builds the cascade shadow nodes) while camera is null.
+      // Pre-assigning it left _shadowNodes empty and crashed material builds
+      // ("reading 'oneMinus'"), turning every lit surface black.
       csm.fade = true
       dirLight.shadow.shadowNode = csm
     } else {
@@ -279,7 +283,7 @@ export async function createSkySystem({ scene, renderer, camera, quality }) {
 
   // ---------------- GPU Weather Precipitation (Rain & Snow) ----------------
   const dropCount = 1600
-  const dropGeo = new THREE.PlaneGeometry(0.045, 1.45)
+  const dropGeo = new THREE.PlaneGeometry(0.016, 0.85)
   const dropSeeds = new Float32Array(dropCount * 3)
   for (let i = 0; i < dropCount; i++) {
     dropSeeds[i * 3] = (Math.random() - 0.5) * 90
@@ -306,7 +310,7 @@ export async function createSkySystem({ scene, renderer, camera, quality }) {
     return vec3(relX.add(drift), relY, relZ).add(local)
   })()
   precipMat.colorNode = mix(vec3(0.76, 0.86, 0.98), vec3(0.96, 0.98, 1.0), uSnow)
-  precipMat.opacityNode = clamp(uRain.mul(0.38).add(uSnow.mul(0.68)), 0.0, 0.75)
+  precipMat.opacityNode = clamp(uRain.mul(0.2).add(uSnow.mul(0.55)), 0.0, 0.6)
 
   const precipMesh = new THREE.InstancedMesh(dropGeo, precipMat, dropCount)
   precipMesh.frustumCulled = false

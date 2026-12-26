@@ -92,7 +92,7 @@ export async function createRenderer(canvas, quality) {
 
     if (s.aa === 'fxaa' || s.aa === 'traa') {
       pipeline.outputColorTransform = false
-      out = fxaa(renderOutput(out, renderer.toneMapping, renderer.outputColorSpace))
+      out = fxaa(renderOutput(out))
     }
     pipeline.outputNode = out
     api.pipeline = pipeline
