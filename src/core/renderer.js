@@ -40,14 +40,14 @@ export async function createRenderer(canvas, quality) {
         isSoftware = true
         if (quality.auto) {
           quality.tier = 'low'
-          quality.scale = 0.42
+          quality.scale = 0.48
         }
       }
     } catch { /* ignore */ }
   }
 
   renderer.toneMapping = THREE.ACESFilmicToneMapping
-  renderer.toneMappingExposure = 0.88
+  renderer.toneMappingExposure = 0.90
   renderer.outputColorSpace = THREE.SRGBColorSpace
   renderer.shadowMap.enabled = !isSoftware
   renderer.shadowMap.type = THREE.PCFSoftShadowMap
@@ -57,9 +57,9 @@ export async function createRenderer(canvas, quality) {
     backend,
     isSoftware,
     pipeline: null,
-    exposure: uniform(0.88),
+    exposure: uniform(0.90),
     bloomStrength: uniform(0.075),
-    vignetteStrength: uniform(0.18),
+    vignetteStrength: uniform(0.16),
     width: 1,
     height: 1,
   }
@@ -71,7 +71,8 @@ export async function createRenderer(canvas, quality) {
     }
     const s = quality.settings
     const pipeline = new THREE.RenderPipeline(renderer)
-    const scenePass = pass(scene, camera)
+    const msaaSamples = s.msaa ?? 2
+    const scenePass = pass(scene, camera, { samples: msaaSamples })
     const color = scenePass.getTextureNode('output')
     let out = color
 

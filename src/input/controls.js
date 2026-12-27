@@ -15,6 +15,7 @@ const DEFAULT_CFG = {
   gyroSens: 1.0,
   haptics: true,
   swapHands: false,
+  invertPitch: false,
 }
 
 export function createControls({ onToggleFlaps, onSwitchAircraft, onCycleCamera, onCycleWeather, onCycleTime, onCycleHud, onTogglePause, onToggleMute }) {
@@ -48,7 +49,12 @@ export function createControls({ onToggleFlaps, onSwitchAircraft, onCycleCamera,
     if (gyroBtn) {
       gyroBtn.textContent = cfg.gyro ? 'Gyro: On' : 'Gyro: Off'
       gyroBtn.classList.toggle('on', !!cfg.gyro)
+      gyroBtn.setAttribute('aria-pressed', String(!!cfg.gyro))
     }
+    const topLbl = document.getElementById('padTopLbl')
+    const botLbl = document.getElementById('padBotLbl')
+    if (topLbl) topLbl.textContent = cfg.invertPitch ? '▲ UP' : '▼ DN'
+    if (botLbl) botLbl.textContent = cfg.invertPitch ? '▼ DN' : '▲ UP'
   }
 
   function setMode(m) {
@@ -76,7 +82,7 @@ export function createControls({ onToggleFlaps, onSwitchAircraft, onCycleCamera,
     if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT')) return
     const dlg = document.getElementById('touchDialog')
     const menuOpen = !document.getElementById('menu')?.hidden
-    if (!dlg?.open && !menuOpen && (e.code === 'Space' || e.code.startsWith('Arrow'))) {
+    if (!dlg?.open && !menuOpen && (e.code === 'Space' || e.code.startsWith('Arrow') || e.code === 'PageUp' || e.code === 'PageDown')) {
       e.preventDefault()
     }
     setMode('kbd')
@@ -120,6 +126,7 @@ export function createControls({ onToggleFlaps, onSwitchAircraft, onCycleCamera,
   let joyX = 0, joyY = 0, joyId = null
   let thrId = null
   let touchRudL = false, touchRudR = false, touchBoost = false, touchBrake = false
+  let touchClimb = false, touchDive = false
   let lastDetent = -1
 
   function bindTouchControls() {
@@ -131,19 +138,22 @@ export function createControls({ onToggleFlaps, onSwitchAircraft, onCycleCamera,
     const brakeBtn = document.getElementById('brake')
     const rudL = document.getElementById('rudL')
     const rudR = document.getElementById('rudR')
+    const climbBtn = document.getElementById('climbBtn')
+    const diveBtn = document.getElementById('diveBtn')
 
     if (pad && stick) {
       const updateStick = (e) => {
         const r = pad.getBoundingClientRect()
         const cx = r.left + r.width * 0.5, cy = r.top + r.height * 0.5
-        const maxR = Math.max(24, r.width * 0.42)
+        const maxR = Math.max(24, r.width * 0.39)
         let dx = (e.clientX - cx) / maxR
         let dy = (e.clientY - cy) / maxR
         const len = Math.hypot(dx, dy)
         if (len > 1) { dx /= len; dy /= len }
-        // Small radial deadzone
-        const dz = 0.07
-        const mag = len < dz ? 0 : (Math.min(1, len) - dz) / (1 - dz)
+        // Small radial deadzone + gentle fine-control curve
+        const dz = 0.055
+        const lin = len < dz ? 0 : (Math.min(1, len) - dz) / (1 - dz)
+        const mag = lin * (0.78 + 0.22 * lin)
         const ang = Math.atan2(dy, dx)
         joyX = Math.cos(ang) * mag
         joyY = Math.sin(ang) * mag
@@ -197,6 +207,8 @@ export function createControls({ onToggleFlaps, onSwitchAircraft, onCycleCamera,
     bindHold(brakeBtn, (v) => { touchBrake = v }, 14)
     bindHold(rudL, (v) => { touchRudL = v }, 10)
     bindHold(rudR, (v) => { touchRudR = v }, 10)
+    bindHold(climbBtn, (v) => { touchClimb = v }, 10)
+    bindHold(diveBtn, (v) => { touchDive = v }, 10)
 
     if (flapBtn) {
       flapBtn.addEventListener('click', () => {
@@ -309,8 +321,11 @@ export function createControls({ onToggleFlaps, onSwitchAircraft, onCycleCamera,
   function sample(dt, currentGas) {
     const padOut = pollGamepad(dt)
 
-    // Keyboard axes
-    const kPitch = (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0) - (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0)
+    // Keyboard axes (W/S & Up/Down stick pitch, plus explicit PageUp = Climb, PageDown = Descend!)
+    const pitchSign = cfg.invertPitch ? -1 : 1
+    const stickKeyPitch = ((keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0) - (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0)) * pitchSign
+    const directClimbKey = (keys.has('PageUp') || keys.has('KeyX') ? 0.92 : 0) - (keys.has('PageDown') || keys.has('KeyZ') ? 0.92 : 0)
+    const kPitch = stickKeyPitch + directClimbKey
     const kRoll = (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) - (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0)
     const kYaw = (keys.has('KeyE') ? 1 : 0) - (keys.has('KeyQ') ? 1 : 0)
     const kThr = (keys.has('ShiftLeft') || keys.has('ShiftRight') || keys.has('KeyR') || keys.has('Equal') ? 1 : 0)
@@ -324,24 +339,26 @@ export function createControls({ onToggleFlaps, onSwitchAircraft, onCycleCamera,
       const t = readTiltAxes()
       const dzTilt = (deg) => Math.abs(deg) < 1.2 ? 0 : deg - Math.sign(deg) * 1.2
       gRoll = clamp((dzTilt(t.roll - gyroBaseRoll) / 27) * cfg.gyroSens, -1, 1)
-      gPitch = clamp((dzTilt(t.pitch - gyroBasePitch) / 23) * cfg.gyroSens, -1, 1)
+      gPitch = clamp((dzTilt(t.pitch - gyroBasePitch) / 23) * cfg.gyroSens, -1, 1) * pitchSign
     }
 
     let nextGas = currentGas
     if (state.throttleAbs !== null) nextGas = state.throttleAbs
     else if (padOut) nextGas = clamp(currentGas + padOut.throttleDelta, 0, 1)
-    else if (kThr !== 0) nextGas = clamp(currentGas + kThr * dt * 0.62, 0, 1)
+    else if (kThr !== 0) nextGas = clamp(currentGas + kThr * dt * 0.68, 0, 1)
 
     // Update throttle slider visual knob & thruster HUD bar
     const lever = document.getElementById('lever')
     if (lever) lever.style.top = `${18 + (1 - nextGas) * 70}%`
 
-    const rawPitch = clamp((padOut ? padOut.pitch : 0) + kPitch + joyY + gPitch, -1, 1)
+    // Dedicated touch ▲ UP (always climb) & ▼ DN (always descend) buttons + joystick pitch
+    const directTouchPitch = (touchClimb ? 0.92 : 0) - (touchDive ? 0.92 : 0)
+    const rawPitch = clamp((padOut ? padOut.pitch * pitchSign : 0) + kPitch + joyY * pitchSign + gPitch + directTouchPitch, -1, 1)
     const rawRoll = clamp((padOut ? padOut.roll : 0) + kRoll + joyX + gRoll, -1, 1)
     const rawYaw = clamp((padOut ? padOut.yaw : 0) + kYaw + (touchRudR ? 1 : 0) - (touchRudL ? 1 : 0), -1, 1)
 
     // Fast low-pass filter kills mobile touch digitizer & gyro sensor micro-tremor without input lag
-    const ease = 1 - Math.exp(-Math.max(0.001, dt) * (cfg.gyro ? 16 : 24))
+    const ease = 1 - Math.exp(-Math.max(0.001, dt) * (cfg.gyro ? 18 : 28))
     smoothPitch += (rawPitch - smoothPitch) * ease
     smoothRoll += (rawRoll - smoothRoll) * ease
     smoothYaw += (rawYaw - smoothYaw) * ease
@@ -398,6 +415,7 @@ export function createControls({ onToggleFlaps, onSwitchAircraft, onCycleCamera,
       setVal('cfgGyroSens', cfg.gyroSens, 'cfgGyroSensVal', v => v.toFixed(1) + '×')
       const hap = document.getElementById('cfgHaptics'); if (hap) hap.checked = !!cfg.haptics
       const swp = document.getElementById('cfgSwap'); if (swp) swp.checked = !!cfg.swapHands
+      const inv = document.getElementById('cfgInvertPitch'); if (inv) inv.checked = !!cfg.invertPitch
       const gyr = document.getElementById('cfgGyro'); if (gyr) gyr.checked = !!cfg.gyro
     }
 
@@ -428,6 +446,9 @@ export function createControls({ onToggleFlaps, onSwitchAircraft, onCycleCamera,
     })
     document.getElementById('cfgSwap')?.addEventListener('change', (e) => {
       cfg.swapHands = e.target.checked; saveCfg()
+    })
+    document.getElementById('cfgInvertPitch')?.addEventListener('change', (e) => {
+      cfg.invertPitch = e.target.checked; saveCfg()
     })
     document.getElementById('cfgGyro')?.addEventListener('change', async (e) => {
       const ok = await toggleGyro(e.target.checked)

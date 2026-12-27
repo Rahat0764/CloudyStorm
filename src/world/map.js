@@ -164,11 +164,12 @@ export function height(x, z) {
   // Tea garden tillas (rolling hillocks).
   h += R.tea * (25 + 55 * Math.pow(Math.max(0, fbm(x / 900, z / 900, 4) * 0.5 + 0.55), 2.2))
 
-  // Chittagong Hill Tracts: N-S oriented ridges.
+  // Chittagong Hill Tracts: N-S oriented forested ridges with naturally rounded crests.
   if (R.hills > 0.001) {
     const rg = ridged(x / 1500, z / 4200, 5)
+    const rgRounded = Math.sin(Math.min(1, rg) * Math.PI * 0.5)
     const detail = fbm(x / 420, z / 420, 4)
-    let hh = 60 + 720 * Math.pow(rg, 1.7) + 60 * detail
+    let hh = 56 + 690 * Math.pow(rgRounded, 1.85) + 54 * detail
     hh *= smooth(6200, 12000, x) * 0.7 + 0.3
     h = mix(h, hh, R.hills)
   }
@@ -186,12 +187,12 @@ export function height(x, z) {
     h = mix(h, wet, R.haor)
   }
 
-  // Sundarbans: very low mud islands + tidal channel network.
+  // Sundarbans: lush intertidal mangrove islands + winding muddy tidal creek (khal) network.
   if (R.sund > 0.001) {
     const ch = mangroveChannels(x, z)
-    const island = 1.1 + 0.9 * fbm(x / 700, z / 700, 3)
-    const bed = -3.5 - 2 * noise(x / 400, z / 400)
-    const s = mix(bed, island, smooth(0.65, 1.25, ch))
+    const island = 1.45 + 1.05 * fbm(x / 680, z / 680, 3)
+    const bed = -3.6 - 2.0 * noise(x / 400, z / 400)
+    const s = mix(bed, island, smooth(0.58, 1.18, ch))
     h = mix(h, s, R.sund)
   }
 
@@ -304,13 +305,15 @@ export function biome(x, z, h = height(x, z), sl) {
   const rd = Math.abs(x - riverX(z)) - riverHalfWidth(z)
 
   // Material weights (sum normalised later): sand, grass, mud, rock, forest, paddy
-  let sand = smooth(-260, -40, coastD) * (h < 4 ? 1 : 0) + (h > -2 && h < 2.2 && rd < 120 ? 0.8 : 0)
-  let mud = R.sund * 0.9 + (h < 1.4 && h > -3 ? 0.4 : 0) + R.haor * 0.35
-  let rock = smooth(0.55, 1.0, s) + smooth(900, 1400, h) * 0.8
-  let forest = R.hills * 0.8 + R.sund * 0.4 + R.tea * 0.15
+  const sundInterior = R.sund * smooth(0.15, 0.72, h)
+  const sundBankMud = R.sund * (1 - smooth(0.20, 0.85, h))
+  let sand = smooth(-260, -40, coastD) * (h < 4 ? 1 : 0) * (1 - R.sund * 0.85) + (h > -2 && h < 2.2 && rd < 120 ? 0.8 : 0)
+  let mud = sundBankMud * 1.15 + (h < 1.2 && h > -3 ? 0.42 : 0) + R.haor * 0.35
+  let rock = smooth(0.52, 0.96, s) * 1.25 + smooth(900, 1400, h) * 0.85
+  let forest = R.hills * 1.15 + sundInterior * 1.55 + R.tea * 0.20
   let paddy = (1 - R.hills) * (1 - R.sund) * (1 - R.tea) * (1 - R.haor * 0.7) * smooth(2, 4, h) * (1 - smooth(60, 120, h))
   paddy *= smooth(-0.15, 0.25, fbm(x / 1300 - 50, z / 1300 + 20, 3) + 0.25)
-  let grass = 0.35 + R.tea * 0.6
+  let grass = (0.32 + R.tea * 0.65) * (1 - sundInterior * 0.85)
   if (airportMask(x, z) > 0.5) { paddy = 0; grass = 1; forest = 0 }
   const snow = smooth(1900, 2500, h) * (1 - smooth(0.9, 1.3, s))
   const sum = sand + mud + rock + forest + paddy + grass + snow + 1e-5
@@ -323,23 +326,30 @@ export function biome(x, z, h = height(x, z), sl) {
 
 // Vegetation densities (0..1) per category at a point — used by the jungle system.
 export function vegetation(x, z, h = height(x, z)) {
-  if (h < 0.3) {
-    return { jungle: 0, mangrove: 0, palm: 0, bamboo: 0, banana: 0, tea: 0, grass: 0, reeds: h > -0.8 ? 0.6 : 0 }
+  // Allow intertidal Sundarbans mangrove stilt-roots & Golpata water-palms down to h = -0.38 m!
+  if (h < -0.38) {
+    return { jungle: 0, mangrove: 0, golpata: 0, palm: 0, bamboo: 0, banana: 0, tea: 0, grass: 0, reeds: h > -0.9 ? 0.6 : 0 }
   }
   const b = biome(x, z, h, h < 40 ? 0.05 : undefined)
   const R = b.region
-  const patch = fbm(x / 650 + 99, z / 650 - 41, 3) * 0.5 + 0.5
+  if (h < 0.22 && R.sund < 0.12) {
+    return { jungle: 0, mangrove: 0, golpata: 0, palm: 0, bamboo: 0, banana: 0, tea: 0, grass: 0, reeds: 0.65 }
+  }
+  const patch = fbm(x / 580 + 99, z / 580 - 41, 3) * 0.5 + 0.5
   const nearVillage = villageProximity(x, z)
-  const steep = 1 - smooth(0.7, 1.1, b.slope)
+  const steep = 1 - smooth(0.72, 1.15, b.slope)
   const am = airportMask(x, z) > 0.01 ? 0 : 1
-  const jungle = am * steep * clamp(R.hills * 1.1 + 0.35 * smooth(0.55, 0.75, patch) * (1 - b.paddy) * (1 - R.tea)) * (1 - smooth(1400, 2000, h))
-  const mangrove = am * R.sund * smooth(0.6, 1.6, h)
-  const palm = am * clamp(smooth(-600, -120, b.coastD) * (1 - smooth(-40, 0, b.coastD)) + nearVillage * 0.6)
-  const bamboo = am * nearVillage * 0.8 + am * R.hills * 0.15
-  const banana = am * nearVillage * 0.7
-  const tea = am * R.tea * steep * (1 - jungle)
-  const grass = am * clamp(1 - jungle * 0.6 - b.sand)
-  return { jungle, mangrove, palm, bamboo, banana, tea, grass, reeds: b.mud * 0.5 }
+  const jungle = am * steep * clamp(R.hills * 1.25 + 0.55 * smooth(0.40, 0.68, patch) * (1 - b.paddy * 0.78) * (1 - R.tea * 0.7)) * (1 - smooth(1450, 2050, h))
+  // Wall-to-wall closed-canopy Sundarbans mangrove across every island & creek bank!
+  const mangrove = am * R.sund * smooth(-0.34, 0.24, h)
+  // Golpata (Nypa palm) thrives specifically along muddy tidal creek banks (-0.36m .. +0.95m)!
+  const golpata = am * R.sund * smooth(-0.38, -0.05, h) * (1 - smooth(0.55, 1.15, h))
+  const palm = am * clamp(smooth(-600, -100, b.coastD) * (1 - smooth(-30, 5, b.coastD)) * (1 - R.sund * 0.7) + nearVillage * 0.68)
+  const bamboo = am * nearVillage * 0.85 + am * R.hills * 0.25
+  const banana = am * nearVillage * 0.75
+  const tea = am * R.tea * steep * (1 - jungle * 0.5)
+  const grass = am * clamp(1 - jungle * 0.6 - mangrove * 0.8 - b.sand)
+  return { jungle, mangrove, golpata, palm, bamboo, banana, tea, grass, reeds: b.mud * 0.55 }
 }
 export function villageProximity(x, z) {
   const ix = Math.floor(x / VILLAGE_CELL), iz = Math.floor(z / VILLAGE_CELL)

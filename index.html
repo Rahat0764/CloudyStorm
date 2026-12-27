@@ -303,6 +303,13 @@
       width: calc(124px * var(--touch-scale));
       height: calc(124px * var(--touch-scale));
     }
+    #padTopLbl, #padBotLbl {
+      position: absolute; left: 50%; transform: translateX(-50%);
+      font-size: calc(8.5px * var(--touch-scale)); font-weight: 800; letter-spacing: 0.7px;
+      color: rgba(215, 240, 255, 0.74); pointer-events: none; user-select: none;
+    }
+    #padTopLbl { top: 7px; }
+    #padBotLbl { bottom: 7px; }
     #stick {
       position: absolute; left: 50%; top: 50%;
       width: calc(46px * var(--touch-scale));
@@ -310,6 +317,18 @@
       background: radial-gradient(circle at 35% 35%, #ffffff, #bfe6ff);
       border-radius: 50%; transform: translate(-50%, -50%);
       border: 1.5px solid #ffffff; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+    }
+    #pitchBtns {
+      position: fixed;
+      left: calc(max(var(--touch-x), env(safe-area-inset-left, 0px)) + 134px * var(--touch-scale));
+      bottom: max(var(--touch-y), env(safe-area-inset-bottom, 0px));
+      display: flex; flex-direction: column; gap: calc(8px * var(--touch-scale));
+    }
+    #pitchBtns button {
+      width: calc(62px * var(--touch-scale));
+      height: calc(58px * var(--touch-scale));
+      padding: 0; border-radius: 20px;
+      font-size: calc(11px * var(--touch-scale)); font-weight: 800; letter-spacing: 0.6px;
     }
     #power {
       right: max(var(--touch-x), env(safe-area-inset-right, 0px));
@@ -354,6 +373,10 @@
     body.swap-hands #pad, body.swap-hands #rudder {
       left: auto; right: max(var(--touch-x), env(safe-area-inset-right, 0px));
     }
+    body.swap-hands #pitchBtns {
+      left: auto;
+      right: calc(max(var(--touch-x), env(safe-area-inset-right, 0px)) + 134px * var(--touch-scale));
+    }
     body.swap-hands #power {
       right: auto; left: max(var(--touch-x), env(safe-area-inset-left, 0px));
     }
@@ -363,13 +386,16 @@
 
     /* Native Modal Dialog for Touch & Gyro Customization */
     dialog#touchDialog {
+      --brand-color: #6effb8;
+      color-scheme: dark;
+      accent-color: var(--brand-color);
       color: #f5faff;
       background: rgba(9, 28, 48, 0.94);
       backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
       border: 1px solid rgba(145, 214, 255, 0.38);
       border-radius: 22px;
       padding: 20px 22px;
-      width: min(430px, 92vw);
+      width: min(440px, 92vw);
       max-height: 86dvh;
       overflow-y: auto;
       box-shadow: 0 20px 55px rgba(0, 0, 0, 0.65);
@@ -378,13 +404,38 @@
     dialog::backdrop { background: rgba(2, 10, 20, 0.58); overflow: hidden; overscroll-behavior: contain; }
     dialog#touchDialog h2 {
       font: 700 20px/1.25 system-ui, sans-serif;
-      letter-spacing: -0.01em; margin: 0 0 14px;
+      letter-spacing: -0.01em; margin: 0 0 14px; text-wrap: balance;
     }
     .cfg-row { display: flex; flex-direction: column; gap: 4px; margin-bottom: 12px; }
     .cfg-row label { display: flex; justify-content: space-between; font-size: 12.5px; font-weight: 600; color: #d5ebff; }
-    .cfg-row input[type="range"] { width: 100%; accent-color: #6effb8; }
-    .cfg-checks { display: flex; flex-wrap: wrap; gap: 10px 16px; margin: 10px 0 14px; }
-    .cfg-checks label { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; cursor: pointer; }
+    .cfg-row input[type="range"] { width: 100%; accent-color: var(--brand-color); }
+    .cfg-checks { display: flex; flex-wrap: wrap; gap: 8px 16px; margin: 10px 0 14px; }
+    .cfg-checks label {
+      display: inline-flex; align-items: center; gap: 7px; font-size: 13px; cursor: pointer;
+      min-block-size: 32px;
+    }
+    @media (pointer: coarse) {
+      .cfg-checks label { min-block-size: 44px; }
+    }
+    @supports not (accent-color: var(--brand-color)) {
+      .cfg-checks input[type="checkbox"] {
+        position: absolute !important; clip-path: inset(50%) !important; overflow: hidden !important;
+        width: 1px !important; height: 1px !important; margin: -1px !important; padding: 0 !important; border: 0 !important;
+      }
+      .cfg-checks label { position: relative; padding-left: 1.85rem; }
+      .cfg-checks input[type="checkbox"] + span::before {
+        content: ""; position: absolute; left: 0; top: 50%; transform: translateY(-50%);
+        width: 1.15rem; height: 1.15rem; border: 2px solid #9cc7e8; background: rgba(8, 22, 38, 0.9);
+        border-radius: 4px; box-sizing: border-box;
+      }
+      .cfg-checks input[type="checkbox"]:checked + span::before {
+        background-color: var(--brand-color); border-color: var(--brand-color);
+      }
+      .cfg-checks input[type="checkbox"]:checked + span::after {
+        content: "✓"; position: absolute; left: 0.22rem; top: 50%; transform: translateY(-50%);
+        color: #062218; font-weight: 800; font-size: 0.85rem;
+      }
+    }
     .cfg-actions { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; margin-top: 12px; }
 
     [hidden] { display: none !important; }
@@ -423,7 +474,15 @@
     </div>
 
     <div id="touch">
-      <div id="pad" role="application" aria-label="Flight control stick"><i id="stick"></i></div>
+      <div id="pad" role="application" aria-label="Flight control stick">
+        <span id="padTopLbl" aria-hidden="true">▼ DN</span>
+        <span id="padBotLbl" aria-hidden="true">▲ UP</span>
+        <i id="stick"></i>
+      </div>
+      <div id="pitchBtns">
+        <button id="climbBtn" type="button" aria-label="Climb up">▲ UP</button>
+        <button id="diveBtn" type="button" aria-label="Descend down">▼ DN</button>
+      </div>
       <div id="power" role="slider" aria-label="Engine throttle">+<i id="lever"></i><b>−</b></div>
       <div id="touchActions">
         <button id="boost" type="button">BOOST</button>
@@ -477,7 +536,7 @@
       <button type="button" data-spawn="meghna">⛵ Meghna Estuary</button>
     </div>
 
-    <p id="hint">Keyboard: WASD / Arrows fly • Q/E flat turn • Shift/Ctrl throttle • Space Boost/Afterburner • J Switch Jet/Bush • G Flaps • B Brake • C Camera • N Time • M Weather. Touch &amp; Controller supported.</p>
+    <p id="hint">Keyboard: WASD / Arrows fly (or X/Z &amp; PgUp/PgDn climb/descend) • Q/E flat turn • Shift/Ctrl throttle • Space Boost/Afterburner • J Switch Jet/Bush • G Flaps • B Brake • C Camera • N Time • M Weather. Touch &amp; Controller supported.</p>
   </section>
 
   <div id="bar" role="toolbar" focusgroup="toolbar wrap" aria-label="Flight quick controls">
@@ -493,7 +552,7 @@
   </div>
 
   <dialog id="touchDialog" closedby="any" aria-labelledby="touchDlgTitle">
-    <h2 id="touchDlgTitle">Touch, Gyro &amp; Haptics Setup</h2>
+    <h2 id="touchDlgTitle">Touch, Gyro &amp; Flight Stick Setup</h2>
     <div class="cfg-row">
       <label for="cfgScale"><span>Button &amp; Joystick Size</span><span id="cfgScaleVal">100%</span></label>
       <input id="cfgScale" type="range" min="0.7" max="1.45" step="0.05" value="1">
@@ -515,9 +574,10 @@
       <input id="cfgGyroSens" type="range" min="0.5" max="2.0" step="0.1" value="1">
     </div>
     <div class="cfg-checks">
-      <label><input id="cfgGyro" type="checkbox"> Phone Tilt (Gyro)</label>
-      <label><input id="cfgHaptics" type="checkbox" checked> Haptic Vibration</label>
-      <label><input id="cfgSwap" type="checkbox"> Swap Left / Right Hands</label>
+      <label><input id="cfgInvertPitch" type="checkbox"><span>Arcade Pitch (Push Up = Climb)</span></label>
+      <label><input id="cfgGyro" type="checkbox"><span>Phone Tilt (Gyro)</span></label>
+      <label><input id="cfgHaptics" type="checkbox" checked><span>Haptic Vibration</span></label>
+      <label><input id="cfgSwap" type="checkbox"><span>Swap Left / Right Hands</span></label>
     </div>
     <div class="cfg-actions">
       <button id="cfgCalibrate" type="button">Calibrate Tilt</button>

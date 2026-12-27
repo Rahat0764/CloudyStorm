@@ -123,17 +123,40 @@ function createRegistrationTexture(text,fg='#102a45'){
  return t
 }
 
+// Crisp painted aviation clearcoat fuselage livery texture (flush crimson/navy/gold cheatlines & cabin door seam!)
+function createFuselageLiveryTexture(){
+ const c=makeCanvas(1024,512,(g,w,h)=>{
+  g.fillStyle='#faf2e1';g.fillRect(0,0,w,h)
+  // Lower belly navy anti-glare / mud-guard tone (around u = 0.75 +/- 0.14 => x = 620..910)
+  g.fillStyle='#102842';g.fillRect(625,0,286,h)
+  g.fillStyle='#e4ad56';g.fillRect(615,0,10,h);g.fillRect(911,0,10,h)
+  // Sweeping side cheatlines along both flanks (u ~ 0.0 / 1.0 right side and u ~ 0.5 left side)
+  for(const cx of [0, 512, 1024]){
+   // Crimson primary cheatline
+   g.fillStyle='#b8241b';g.fillRect(cx-26,72,52,h-92)
+   // Champagne gold accent pinstripe
+   g.fillStyle='#e4ad56';g.fillRect(cx-37,84,8,h-110);g.fillRect(cx+29,84,8,h-110)
+   // Deep navy lower accent stripe
+   g.fillStyle='#0e2640';g.fillRect(cx-48,92,10,h-118);g.fillRect(cx+38,92,10,h-118)
+  }
+  // Subtle cabin door seam outline
+  g.strokeStyle='rgba(20,38,58,0.35)';g.lineWidth=3
+  g.strokeRect(18,125,68,128);g.strokeRect(494-68,125,68,128)
+ })
+ if(!c)return null
+ const t=new T.CanvasTexture(c);t.wrapS=t.wrapT=T.RepeatWrapping
+ t.colorSpace=T.SRGBColorSpace
+ return t
+}
+
 // True NACA-2412 cambered airfoil cross-section loft along span (+X).
-// chord(s), thicknessScale(s), yOffset(s), zSweep(s), twist(s).
-function airfoilLoft(sections,segAround=34){
+function airfoilLoft(sections,segAround=42){
  const pts=[],uvs=[],idx=[]
- // Sample cosine-spaced airfoil stations from trailing edge over top to LE and back under bottom.
  const profile=[]
  for(let j=0;j<=segAround;j++){
   const theta=j*tau/segAround
-  const xc=.5*(1+cos(theta)) // 1 at TE -> 0 at LE -> 1 at TE
+  const xc=.5*(1+cos(theta))
   const upper=theta<=PI
-  // NACA 4-digit thickness (12%) + 2% camber at 40% chord
   const yt=5*.12*(.2969*sqrt(max(xc,0))-.1260*xc-.3516*xc*xc+.2843*pow(xc,3)-.1015*pow(xc,4))
   const yc=xc<.4?(.02/.16)*(.8*xc-xc*xc):(.02/.36)*((1-.8)+.8*xc-xc*xc)
   profile.push([xc,yc+(upper?yt:-yt),j/segAround])
@@ -159,8 +182,8 @@ function airfoilLoft(sections,segAround=34){
  return g
 }
 
-// Super-ellipse cabin fuselage loft along Z (squared cabin with rounded corners, round nose spinner).
-function fuselageLoft(rows,seg=44){
+// Super-ellipse cabin fuselage loft along Z (56 radial segments for silky reflection highlights).
+function fuselageLoft(rows,seg=56){
  const pts=[],uvs=[],idx=[]
  rows.forEach(([z,rx,ry,cy,power=2],ri)=>{
   for(let j=0;j<=seg;j++){
@@ -191,45 +214,47 @@ export function buildAircraft(scene,craft){
  const tyreTex=createTyreTexture()
  const propDiscTex=createPropDiscTexture()
  const avionicsTex=createAvionicsTexture()
+ const fuselageTex=createFuselageLiveryTexture()
  const wingRegTex=createRegistrationTexture('S2-CS1','#102a45')
- const sideRegTex=createRegistrationTexture('S2-CS1','#fdf6e6')
+ const sideRegTex=createRegistrationTexture('S2-CS1','#102a45')
 
- const coat=(color,roughness=.19,metalness=.14,useBump=true)=>new T.MeshPhysicalMaterial({
-  color,roughness,metalness,clearcoat:.96,clearcoatRoughness:.06,envMapIntensity:1.38,
-  bumpMap:useBump?bump:null,bumpScale:.0042,side:T.DoubleSide,
+ const coat=(color,roughness=.18,metalness=.14,useBump=true,map=null)=>new T.MeshPhysicalMaterial({
+  color,map,roughness,metalness,clearcoat:.96,clearcoatRoughness:.055,envMapIntensity:1.48,
+  bumpMap:useBump?bump:null,bumpScale:.0038,side:T.DoubleSide,
  })
- const ivory=coat(0xfaf2e1,.20,.10)
- const crimson=coat(0xb8241b,.18,.18)
- const navy=coat(0x0e2640,.18,.22)
- const gold=coat(0xe4ad56,.22,.58,false)
- const chrome=new T.MeshPhysicalMaterial({color:0xe2e8ef,metalness:.94,roughness:.09,clearcoat:.8,envMapIntensity:1.45})
- const brushed=new T.MeshStandardMaterial({color:0x9ea5ad,metalness:.76,roughness:.28,envMapIntensity:1.25})
- const carbon=new T.MeshStandardMaterial({color:0x191f28,metalness:.24,roughness:.48})
- const rubber=new T.MeshStandardMaterial({color:0xffffff,map:tyreTex,bumpMap:tyreTex,bumpScale:.018,roughness:.88,metalness:.04})
+ const ivory=coat(0xfaf2e1,.19,.10)
+ const fuselageLiveryMat=fuselageTex?coat(0xffffff,.18,.11,true,fuselageTex):ivory
+ const crimson=coat(0xb8241b,.17,.18)
+ const navy=coat(0x0e2640,.17,.22)
+ const gold=coat(0xe4ad56,.20,.62,false)
+ const chrome=new T.MeshPhysicalMaterial({color:0xe6ecf4,metalness:.95,roughness:.08,clearcoat:.85,envMapIntensity:1.55})
+ const brushed=new T.MeshStandardMaterial({color:0x9ea5ad,metalness:.78,roughness:.26,envMapIntensity:1.3})
+ const carbon=new T.MeshStandardMaterial({color:0x191f28,metalness:.24,roughness:.46})
+ const rubber=new T.MeshStandardMaterial({color:0xffffff,map:tyreTex,bumpMap:tyreTex,bumpScale:.018,roughness:.86,metalness:.04})
  if(!tyreTex)rubber.color.setHex(0x1b1e24)
- const leather=new T.MeshStandardMaterial({color:0x5b3b28,roughness:.76,metalness:.04})
+ const leather=new T.MeshStandardMaterial({color:0x5b3b28,roughness:.74,metalness:.04})
  const glass=new T.MeshPhysicalMaterial({
-  color:0x163248,roughness:.04,metalness:.14,clearcoat:1,clearcoatRoughness:.03,envMapIntensity:1.6,
-  transparent:true,opacity:.42,side:T.DoubleSide,depthWrite:false,
+  color:0x163248,roughness:.035,metalness:.16,clearcoat:1,clearcoatRoughness:.025,envMapIntensity:1.68,
+  transparent:true,opacity:.36,side:T.DoubleSide,depthWrite:false,
  })
 
  function add(geo,mat,x=0,y=0,z=0,parent=craft,shadow=true){
   const o=new T.Mesh(geo,mat);o.position.set(x,y,z)
   o.castShadow=shadow;o.receiveShadow=true;parent.add(o);return o
  }
- function rod(mat,a,b,r,parent=craft,seg=12){
+ function rod(mat,a,b,r,parent=craft,seg=14){
   const u=new V(...a),v=new V(...b),d=v.clone().sub(u)
   const o=add(new T.CylinderGeometry(r,r,d.length(),seg),mat,...u.lerp(v,.5).toArray(),parent)
   o.quaternion.setFromUnitVectors(new V(0,1,0),d.normalize());return o
  }
  function strut(mat,a,b,chord=.09,thick=.032,parent=craft){
   const u=new V(...a),v=new V(...b),d=v.clone().sub(u)
-  const g=new T.CylinderGeometry(1,1,d.length(),12);g.scale(thick,1,chord)
+  const g=new T.CylinderGeometry(1,1,d.length(),14);g.scale(thick,1,chord)
   const o=add(g,mat,...u.lerp(v,.5).toArray(),parent)
   o.quaternion.setFromUnitVectors(new V(0,1,0),d.normalize());return o
  }
 
- // 1. Sculpted Fuselage & Cowling (squared-oval cabin with lowered window sill so wrap-around glass reveals full cockpit!)
+ // 1. Sculpted Fuselage & Cowling with flush painted aviation livery
  add(fuselageLoft([
   [-2.38,.18,.18,-.01,2.0],
   [-2.24,.38,.36,-.01,2.1],
@@ -244,53 +269,57 @@ export function buildAircraft(scene,craft){
   [3.65,.16,.21,.15,2.05],
   [4.30,.08,.13,.18,2.0],
   [4.42,.01,.02,.19,2.0],
- ]),ivory)
+ ]),fuselageLiveryMat)
 
- // Crimson nose cowling + lower belly accent + dorsal spine
+ // Crimson nose cowling + gold cowling trim ring
  add(fuselageLoft([
   [-2.40,.17,.17,-.01,2.0],
   [-2.23,.39,.37,-.01,2.1],
   [-1.82,.505,.475,.00,2.35],
-  [-1.42,.535,.505,.005,2.5],
+  [-1.40,.538,.506,.005,2.5],
  ]),crimson)
+ add(fuselageLoft([
+  [-1.40,.541,.509,.005,2.5],
+  [-1.33,.543,.498,-.005,2.52],
+ ]),gold)
+
  // Cowling cooling air intakes & recessed dark grilles + twin stainless exhaust stacks
  for(const s of [-1,1]){
   const intake=add(new T.BoxGeometry(.16,.13,.22),carbon,s*.24,-.12,-2.22)
   intake.rotation.y=s*-.12
-  add(new T.CylinderGeometry(.045,.045,.18,10),brushed,s*.24,-.12,-2.16).rotation.x=PI/2
+  add(new T.CylinderGeometry(.045,.045,.18,12),brushed,s*.24,-.12,-2.16).rotation.x=PI/2
   const exh=rod(chrome,[s*.21,-.36,-1.92],[s*.31,-.60,-1.48],.042)
   exh.castShadow=false
-  // Crimson & champagne gold fuselage cheatlines
-  rod(crimson,[s*.54,.04,-.95],[s*.11,.17,4.18],.048)
-  rod(navy,[s*.55,-.04,-.88],[s*.10,.13,4.20],.028)
-  rod(gold,[s*.555,.10,-.82],[s*.11,.22,4.14],.018)
  }
 
- // 2. Cockpit Interior (visible through canopy & used in cockpit camera view!)
+ // 2. Cockpit Interior + 3D Bush Pilot (visible through wrap-around glass!)
  const interior=new T.Group();craft.add(interior)
- // Cabin floor & rear bulkhead
  add(new T.BoxGeometry(.98,.05,2.15),carbon,0,-.44,-.10,interior,false)
- // Glare shield & backlit avionics panel
  add(new T.BoxGeometry(.96,.34,.22),carbon,0,.21,-.94,interior,false)
  const shroud=add(new T.CylinderGeometry(.48,.51,.36,20,1,false,0,PI),carbon,0,.35,-.92,interior,false)
  shroud.rotation.z=PI/2;shroud.rotation.y=PI/2;shroud.scale.set(.55,1,1)
  const panelMat=avionicsTex
-  ?new T.MeshStandardMaterial({map:avionicsTex,emissiveMap:avionicsTex,emissive:0xffffff,emissiveIntensity:.85,roughness:.3})
+  ?new T.MeshStandardMaterial({map:avionicsTex,emissiveMap:avionicsTex,emissive:0xffffff,emissiveIntensity:.9,roughness:.28})
   :new T.MeshBasicMaterial({color:0x2b8cbe})
  add(new T.PlaneGeometry(.86,.30),panelMat,0,.22,-.825,interior,false)
- // Twin leather seats
  for(const s of [-.24,.24]){
   add(new T.BoxGeometry(.36,.09,.38),leather,s,-.34,-.18,interior,false)
   const back=add(new T.BoxGeometry(.35,.52,.08),leather,s,-.08,.01,interior,false)
   back.rotation.x=.16
   add(new T.BoxGeometry(.22,.15,.07),leather,s,.24,.06,interior,false)
  }
- // Center console & moving throttle lever
+ // 3D Bush Pilot seated in left seat (x = -0.24) with leather jacket & David Clark style headset
+ add(new T.CylinderGeometry(.13,.16,.40,12),leather,-.24,-.06,-.14,interior,false)
+ const pHead=add(new T.SphereGeometry(.105,16,14),new T.MeshStandardMaterial({color:0xc99672,roughness:.65}),-.24,.25,-.12,interior,false)
+ pHead.scale.set(.92,1.05,.98)
+ add(new T.TorusGeometry(.11,.014,8,18,PI),carbon,-.24,.26,-.12,interior,false)
+ for(const es of [-1,1])add(new T.CylinderGeometry(.038,.038,.035,12),navy,-.24+es*.108,.25,-.12,interior,false).rotation.z=PI/2
+ add(new T.BoxGeometry(.13,.036,.02),carbon,-.24,.265,-.22,interior,false)
+
  add(new T.BoxGeometry(.11,.18,.48),carbon,0,-.33,-.58,interior,false)
  const throttleKnob=new T.Group();throttleKnob.position.set(0,-.23,-.58);interior.add(throttleKnob)
  rod(chrome,[0,0,0],[0,.13,0],.010,throttleKnob)
  add(new T.CylinderGeometry(.024,.024,.07,12),crimson,0,.13,0,throttleKnob,false).rotation.z=PI/2
- // Moving pilot & co-pilot yokes
  const yokes=[]
  for(const s of [-.24,.24]){
   const yGroup=new T.Group();yGroup.position.set(s,.14,-.76);interior.add(yGroup)
@@ -304,22 +333,27 @@ export function buildAircraft(scene,craft){
   yokes.push({shaft:yGroup,wheel})
  }
 
- // 3. Wrap-Around Tinted Windscreen, Side Windows & Cabin Framing
+ // 3. Wrap-Around Tinted Windscreen, Side Windows & Aerodynamic Wing-Root Cabin Roof Fairing
  const canopyGeo=fuselageLoft([
   [-1.24,.47,.14,.46,2.2],
   [-.98,.54,.37,.52,2.45],
   [-.20,.55,.37,.53,2.55],
   [.58,.54,.36,.53,2.45],
   [.96,.48,.24,.64,2.3],
- ],32)
+ ],40)
  add(canopyGeo,glass,0,0,0,craft,false)
- // Cabin window pillars / roof frame
  for(const s of [-1,1]){
   rod(navy,[s*.44,.35,-1.18],[s*.50,.88,-.52],.024)
   rod(navy,[s*.52,.22,-.52],[s*.51,.89,-.52],.020)
   rod(navy,[s*.51,.22,.38],[s*.48,.88,.34],.022)
  }
- add(new T.BoxGeometry(.96,.04,1.35),ivory,0,.90,-.06)
+ // Sculpted wing-root roof fairing blending cabin top smoothly into the high-mounted STOL wing!
+ add(fuselageLoft([
+  [-.68,.50,.045,.90,2.6],
+  [-.15,.54,.075,.91,2.7],
+  [.55,.52,.065,.90,2.6],
+  [.92,.44,.035,.87,2.4],
+ ],28),ivory)
 
  // 4. High-Aspect Cambered NACA-2412 Wings + Drooped STOL Tips + Hinged Flaps & Ailerons
  const ailerons=[],flaps=[]

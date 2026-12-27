@@ -18,7 +18,7 @@ export const AIRCRAFT_PROFILES = {
     mass: 1120, S: 16.2, b: 11.0, c: 1.47, e: 0.84, cd0: 0.0195,
     Ix: 1320, Iy: 1960, Iz: 2720,
     thrust: 13800, boost: 26000, power: 1.12e6, boostPower: 2.38e6,
-    vSafeBase: 29.5, restPitch: 0.16, qRef: 5200,
+    vSafeBase: 20.5, restPitch: 0.16, qRef: 6800,
     gear: [
       { p: new V(-0.996, -1.5, -0.81), k: 48000, d: 6800, main: true },
       { p: new V(0.996, -1.5, -0.81), k: 48000, d: 6800, main: true },
@@ -32,8 +32,8 @@ export const AIRCRAFT_PROFILES = {
     isJet: true,
     mass: 4100, S: 24.5, b: 9.6, c: 2.55, e: 0.82, cd0: 0.0135,
     Ix: 7600, Iy: 19500, Iz: 23500,
-    thrust: 47000, boost: 96000, power: 16e6, boostPower: 38e6,
-    vSafeBase: 43.0, restPitch: 0.04, qRef: 16500,
+    thrust: 48500, boost: 98000, power: 16.5e6, boostPower: 39e6,
+    vSafeBase: 30.5, restPitch: 0.04, qRef: 19500,
     gear: [
       { p: new V(0, -1.38, -3.35), k: 115000, d: 17500, main: false },
       { p: new V(-1.45, -1.38, 0.95), k: 185000, d: 26000, main: true },
@@ -120,7 +120,7 @@ export function createFlight({ height, surface, waveAt, atmosphere }) {
     s.pos.set(x, y, z)
     s.q.setFromEuler(eu.set(speed ? 0 : profile.restPitch, -heading, 0, 'YXZ'))
     s.vel.set(sin(heading) * speed, 0, -cos(heading) * speed); s.w.set(0, 0, 0)
-    s.gas = speed ? 0.65 : 0; s.elevator = s.aileron = s.rudder = s.trim = s.flapPos = 0; s.airTime = speed ? 2 : 0; s.gload = 1
+    s.gas = speed ? 0.68 : 0; s.elevator = s.aileron = s.rudder = s.trim = s.flapPos = 0; s.airTime = speed ? 2 : 0; s.gload = 1
     s.onGround = !speed; s.airborne = !!speed; s.stall = s.alpha = s.beta = 0; s.touch = false
     s.guard = s.scrape = s.scrapeCool = 0; s.onWater = false; s.waterTime = 0
     s.flatTurn = 0; s.flatYawRate = 0; s.airBlend = speed ? 1 : 0; s.gammaSmooth = 0
@@ -130,53 +130,65 @@ export function createFlight({ height, surface, waveAt, atmosphere }) {
   function controls(c, dt, qbar) {
     const A = profile
     const move = (a, b, rate) => a + clamp(b - a, -rate * dt, rate * dt)
-    const cmdGas = c.boost ? max(s.gas, 0.92) : s.gas
+    // Smart Auto-Throttle Climb Assist: pulling up gently spools power so takeoff & climbing are effortless!
+    if (s.assist && !c.brake && c.pitch > 0.22 && s.gas < 0.78) {
+      s.gas = min(0.84, s.gas + (c.pitch - 0.18) * dt * 0.78)
+    }
+    const cmdGas = c.boost ? max(s.gas, 0.94) : s.gas
     const flatActive = abs(s.flatTurn) > 0.015 && abs(c.roll) < 0.22
 
-    // Smooth ground-to-air blend over ~0.38s prevents liftoff elevator snap / wheel bounce!
+    // Smooth ground-to-air blend over ~0.28s prevents liftoff wheel bounce while keeping rotation crisp!
     const targetAir = s.onGround ? 0 : 1
-    s.airBlend += clamp(targetAir - s.airBlend, -dt * 3.5, dt * 2.6)
+    s.airBlend += clamp(targetAir - s.airBlend, -dt * 4.2, dt * 3.6)
 
-    // Dynamic-pressure blowdown schedule so high-speed / boosted flight never pitch-flutters
-    const qScale = 1 / sqrt(1 + qbar / (A.qRef || 6000))
+    // Dynamic-pressure gain schedule ONLY damps high-frequency feedback loops (never steady-state trim!)
+    const qScale = 1 / sqrt(1 + qbar / (A.qRef || 7500))
 
     let de, da, dr
     if (s.assist) {
-      const p = -s.w.z, q = s.w.x, r = -s.w.y, V_ = max(s.ias, 22)
+      const p = -s.w.z, q = s.w.x, r = -s.w.y, V_ = max(s.ias, 20)
 
-      // Ground control outputs
-      const tailRaise = !A.isJet && cmdGas > 0.35 && abs(c.pitch) < 0.12 ? clamp((s.ias - 13.5) / 13, 0, 1) * -0.14 : 0
-      const deGnd = clamp(c.pitch * 0.86 + tailRaise - q * 0.28, -1, 1)
-      const daGnd = flatActive ? clamp((-s.bank * 1.4 - p) * 0.55, -0.45, 0.45) : c.roll * 0.45
+      // Ground control outputs (crisp nose rotation for effortless liftoff)
+      const tailRaise = !A.isJet && cmdGas > 0.35 && abs(c.pitch) < 0.10 ? clamp((s.ias - 12.5) / 12, 0, 1) * -0.12 : 0
+      const deGnd = clamp(c.pitch * 0.95 + tailRaise - q * 0.22, -1, 1)
+      const daGnd = flatActive ? clamp((-s.bank * 1.4 - p) * 0.55, -0.45, 0.45) : c.roll * 0.48
       const steerGain = clamp(1.15 - s.ias / 55, 0.24, 1)
       const drGnd = clamp((c.roll * 0.65 + s.flatTurn * 0.38) * steerGain - r * (abs(c.roll) > 0.04 || abs(s.flatTurn) > 0.04 ? 0.35 : 1.15), -1, 1)
 
-      // Airborne fly-by-wire control outputs
+      // Airborne fly-by-wire control outputs — effortless climb & descent with automatic level-hold at center stick
       let rollRateCmd
-      const maxBank = A.isJet ? 1.22 : 1.08
-      const rollSnappiness = A.isJet ? 2.8 : 2.2
+      const maxBank = A.isJet ? 1.25 : 1.12
+      const rollSnappiness = A.isJet ? 3.1 : 2.5
       if (flatActive) {
         const flatBankTarget = s.flatTurn * 0.06
-        rollRateCmd = clamp((flatBankTarget - s.bank) * 2.4, -1.35, 1.35)
-      } else if (abs(c.roll) > 0.032) {
+        rollRateCmd = clamp((flatBankTarget - s.bank) * 2.5, -1.4, 1.4)
+      } else if (abs(c.roll) > 0.03) {
         const targetBank = c.roll * maxBank
-        rollRateCmd = clamp((targetBank - s.bank) * rollSnappiness, -2.0, 2.0)
+        rollRateCmd = clamp((targetBank - s.bank) * rollSnappiness, -2.2, 2.2)
       } else {
-        rollRateCmd = clamp(-s.bank * 0.72, -0.65, 0.65)
+        rollRateCmd = clamp(-s.bank * 0.85, -0.75, 0.75)
       }
-      const daAir = clamp((rollRateCmd - p) * (A.isJet ? 0.68 : 0.80) * qScale, -1, 1)
+      const daAir = clamp((rollRateCmd - p) * (A.isJet ? 0.74 : 0.86) * qScale, -1, 1)
 
-      const vSafe = A.vSafeBase - 9.0 * clamp((cmdGas - 0.30) * 1.55, 0, 1)
-      const rawGammaCmd = min(c.pitch * (c.pitch > 0 ? 0.72 : 0.58), max(-0.45, (s.ias - vSafe) * 0.035))
-      s.gammaSmooth += (rawGammaCmd - s.gammaSmooth) * (1 - exp(-dt * 9.5))
+      const vSafe = A.vSafeBase - 7.5 * clamp((cmdGas - 0.25) * 1.5, 0, 1)
+      const maxClimb = A.isJet ? 1.08 : 0.92 // up to ~62° jet / ~53° bush climb!
+      const maxDive = A.isJet ? 0.92 : 0.82  // effortless, responsive descent!
+      const rawGammaCmd = c.pitch >= 0
+        ? min(c.pitch * maxClimb, max(-0.22, (s.ias - vSafe) * 0.072))
+        : c.pitch * maxDive
+      s.gammaSmooth += (rawGammaCmd - s.gammaSmooth) * (1 - exp(-dt * 14.5))
 
-      const turnComp = 1 / max(0.45, cos(s.bank) * max(0.55, cos(s.pitch)))
-      const gGain = clamp(78 / max(V_, 42), 0.30, 1.38)
-      const n = clamp(cos(s.gamma) * turnComp + clamp(s.gammaSmooth - s.gamma, -0.68, 0.68) * V_ * gGain / G, -2.2, A.isJet ? 6.2 : 4.2)
+      const turnComp = 1 / max(0.42, cos(s.bank) * max(0.52, cos(s.pitch)))
+      const gGain = clamp(92 / max(V_, 36), 0.44, 1.82)
+      const gammaErr = clamp(s.gammaSmooth - s.gamma, -0.92, 0.92)
+      const n = clamp(cos(s.gamma) * turnComp + gammaErr * V_ * gGain / G, -2.8, A.isJet ? 7.2 : 4.8)
       const cla = 5.18, cl0 = (A.isJet ? 0.20 : 0.28) + (c.flaps ? 0.50 : 0)
-      const aCmd = clamp((n * A.mass * G / max(qbar * A.S, 1) - cl0) / cla, -0.16, c.flaps ? 0.22 : 0.24)
-      const qCmd = (n - cos(s.bank) * cos(s.pitch)) * G / max(s.tas, 26)
-      const deAir = clamp((((0.86 * aCmd - 0.045) / 0.28) + 1.95 * (aCmd - s.alpha) + 1.55 * (qCmd - q)) * qScale, -1, 1)
+      const aCmd = clamp((n * A.mass * G / max(qbar * A.S, 1) - cl0) / cla, -0.26, c.flaps ? 0.27 : 0.295)
+      const qCmd = (n - cos(s.bank) * cos(s.pitch)) * G / max(s.tas, 24)
+      // Steady-state trim feed-forward is NOT attenuated by qScale, guaranteeing full pitch authority at every speed!
+      const deTrim = (0.92 * aCmd - 0.045 + 0.025 * s.flapPos) / 0.38
+      const deFb = (2.35 * (aCmd - s.alpha) + 1.65 * (qCmd - q)) * qScale
+      const deAir = clamp(deTrim + deFb, -1, 1)
       const drAir = (flatActive ? clamp(2.6 * s.beta - r * 0.5, -1, 1) : clamp(2.5 * s.beta - r * 0.32 + sin(s.bank) * 0.06, -1, 1)) * qScale
 
       const ab = s.airBlend
@@ -184,19 +196,19 @@ export function createFlight({ height, surface, waveAt, atmosphere }) {
       da = daGnd * (1 - ab) + daAir * ab
       dr = drGnd * (1 - ab) + drAir * ab
 
-      s.elevator = move(s.elevator, de, 5.4)
-      s.aileron = move(s.aileron, da, 6.2)
-      s.rudder = move(s.rudder, dr, 5.2)
+      s.elevator = move(s.elevator, de, 7.8)
+      s.aileron = move(s.aileron, da, 7.5)
+      s.rudder = move(s.rudder, dr, 6.0)
     } else {
       const p = -s.w.z, q = s.w.x, r = -s.w.y
       s.trim = clamp(s.trim + (c.trim || 0) * dt * 0.25, -0.6, 0.6)
-      const aoaRelief = s.airborne && c.pitch > 0 ? max(0, s.alpha - 0.22) * 2.8 + max(0, s.pitch - 0.82) * 1.4 : 0
+      const aoaRelief = s.airborne && c.pitch > 0 ? max(0, s.alpha - 0.24) * 2.4 + max(0, s.pitch - 0.92) * 1.2 : 0
       const flatPitchHold = !s.onGround && flatActive && abs(c.pitch) < 0.10 ? clamp(-s.gamma * 0.40 - 0.12 * q, -0.22, 0.25) : 0
-      s.elevator = move(s.elevator, clamp((c.pitch * 0.82 + s.trim + flatPitchHold - aoaRelief - q * 0.22) * qScale, -1, 1), 4.4)
+      s.elevator = move(s.elevator, clamp(c.pitch * (0.62 + 0.34 * qScale) + s.trim + flatPitchHold - aoaRelief - q * 0.20 * qScale, -1, 1), 6.8)
       const flatLevel = flatActive ? clamp((s.flatTurn * 0.058 - s.bank) * 1.9 - p * 0.68, -0.85, 0.85) : 0
-      s.aileron = move(s.aileron, clamp((c.roll + (flatActive ? flatLevel : (abs(c.roll) < 0.03 ? -s.bank * 0.16 - p * 0.14 : -p * 0.08))) * qScale, -1, 1), 5.4)
+      s.aileron = move(s.aileron, clamp((c.roll + (flatActive ? flatLevel : (abs(c.roll) < 0.03 ? -s.bank * 0.16 - p * 0.14 : -p * 0.08))) * qScale, -1, 1), 6.5)
       const manualSlip = !s.onGround && abs(c.roll) > 0.35
-      s.rudder = move(s.rudder, (manualSlip ? clamp((c.yaw || 0) + 1.25 * s.beta, -1, 1) : clamp(2.2 * s.beta - r * 0.42, -1, 1)) * qScale, 4.8)
+      s.rudder = move(s.rudder, (manualSlip ? clamp((c.yaw || 0) + 1.25 * s.beta, -1, 1) : clamp(2.2 * s.beta - r * 0.42, -1, 1)) * qScale, 5.5)
     }
   }
 
@@ -264,8 +276,8 @@ export function createFlight({ height, surface, waveAt, atmosphere }) {
 
     const p = -s.w.z, q = s.w.x, r = -s.w.y, V_ = max(Va, 14), bh = A.b / (2 * V_), ch = A.c / (2 * V_)
     const de = s.elevator, da = s.aileron, dr = s.rudder
-    // High pitch-rate damping (-19.5 * q * ch) guarantees deadbeat, zero-flutter climb response
-    const cm = (0.045 - 0.92 * al) * (1 - sig) - sign(al) * 0.34 * sig - 19.5 * q * ch + 0.28 * de * (1 - 0.45 * sig) - 0.025 * flap
+    // Critically damped pitch (-14.5 * q * ch) + strong 0.38 elevator authority for effortless, zero-flutter climb & descent
+    const cm = (0.045 - 0.92 * al) * (1 - sig) - sign(al) * 0.34 * sig - 14.5 * q * ch + 0.38 * de * (1 - 0.45 * sig) - 0.025 * flap
     const clr = -0.088 * s.beta + (-0.56 * (1 - sig) + 0.12 * sig) * p * bh + (0.11 + 0.68 * sig) * r * bh + 0.076 * da * (1 - 0.7 * sig) + 0.012 * dr
     const cn = 0.082 * s.beta - (0.14 - 0.05 * sig) * r * bh - 0.028 * p * bh + 0.056 * dr - 0.005 * da
     const pitchM = qbar * A.S * A.c * cm

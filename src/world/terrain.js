@@ -64,15 +64,21 @@ export async function createTerrain({ scene, quality, sky, onProgress }) {
     const dirtMask = smoothstep(0.58, 0.86, micro).mul(wGrass.add(wForest.mul(0.5))).mul(0.38)
 
     const cSand = sample(diff, 0).rgb.mul(vec3(0.96, 0.92, 0.84))
-    const cDirt = sample(diff, 6).rgb.mul(vec3(0.88, 0.78, 0.68))
-    const cGrassRaw = sample(diff, 1).rgb.mul(mix(vec3(0.58, 0.82, 0.42), vec3(0.88, 0.96, 0.62), macro))
+    const cDirt = sample(diff, 6).rgb.mul(vec3(0.86, 0.76, 0.65))
+    const cGrassRaw = sample(diff, 1).rgb.mul(mix(vec3(0.46, 0.72, 0.32), vec3(0.76, 0.88, 0.48), macro))
     const cGrass = mix(cGrassRaw, cDirt, dirtMask)
-    const cMud = sample(diff, 2).rgb.mul(vec3(0.76, 0.72, 0.66))
+    const cMud = sample(diff, 2).rgb.mul(vec3(0.58, 0.54, 0.47))
 
-    // Geological strata & dark crevice contrast on Chittagong / Himalayan cliff faces
-    const strata = sin(wy.mul(0.42).add(macro.mul(5.0))).mul(0.14).add(0.88)
-    const cRock = sample(diff, 3).rgb.mul(vec3(0.78, 0.80, 0.82)).mul(strata)
-    const cForest = sample(diff, 4).rgb.mul(vec3(0.52, 0.74, 0.42))
+    // Geological strata & dark fracture contrast on Chittagong / Himalayan cliff faces
+    const strata = sin(wy.mul(0.52).add(macro.mul(6.0))).mul(0.16).add(0.86)
+    const cliffDetail = micro.mul(0.26).add(0.86)
+    const cRock = sample(diff, 3).rgb.mul(vec3(0.74, 0.76, 0.79)).mul(strata).mul(cliffDetail)
+
+    // Deep mossy rainforest humus + sun-dappled sub-canopy shadow (zero extra Perlin loops!)
+    const canopyDapple = micro.mul(0.58).add(puddleNoise.mul(0.42))
+    const forestBase = sample(diff, 4).rgb.mul(mix(vec3(0.18, 0.34, 0.14), vec3(0.34, 0.54, 0.24), canopyDapple))
+    const farCanopyVelvet = mix(vec3(0.10, 0.24, 0.09), vec3(0.20, 0.38, 0.15), macro.mul(0.6).add(canopyDapple.mul(0.4)))
+    const cForest = mix(forestBase, farCanopyVelvet, smoothstep(320.0, 1800.0, dist))
     const cSnow = sample(diff, 5).rgb.mul(1.04)
 
     // Bengal Paddy Fields: irrigated plots, earthen bunds, crop stages & mirror-flooded rice plots
@@ -94,7 +100,7 @@ export async function createTerrain({ scene, quality, sky, onProgress }) {
 
     // Slope & canopy-floor ambient occlusion for rich STRADA-like 3D terrain depth
     const slopeSteep = float(1.0).sub(clamp(normalWorld.y, 0.0, 1.0))
-    const cavityAo = clamp(float(1.0).sub(slopeSteep.mul(0.45)).sub(wForest.mul(0.20)).mul(micro.mul(0.24).add(0.86)), 0.42, 1.06)
+    const cavityAo = clamp(float(1.0).sub(slopeSteep.mul(0.46)).sub(wForest.mul(0.28)).mul(micro.mul(0.24).add(0.86)), 0.36, 1.06)
     col = col.mul(cavityAo)
 
     // Wet shoreline & monsoon puddle darkening
@@ -103,8 +109,8 @@ export async function createTerrain({ scene, quality, sky, onProgress }) {
 
     // Subtle low-lying valley & mountain-base mist at distance (STRADA Lago di Sera atmospheric depth)
     if (sky?.uFogColor) {
-      const valleyBand = smoothstep(95.0, 6.0, wy).mul(smoothstep(1100.0, 6800.0, dist)).mul(0.34)
-      col = mix(col, sky.uFogColor.mul(1.06), valleyBand)
+      const valleyBand = smoothstep(110.0, 5.0, wy).mul(smoothstep(1200.0, 7200.0, dist)).mul(0.30)
+      col = mix(col, sky.uFogColor.mul(1.04), valleyBand)
     }
     return col
   })

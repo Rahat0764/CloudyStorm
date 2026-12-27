@@ -19,12 +19,23 @@ assert.ok(maxHill > 450, `Chittagong Hill Tracts must have 450m+ elevated ridges
 assert.ok(height(12600, -4200) < -5, 'Kaptai Lake valley must be submerged')
 assert.ok(villages().length >= 20, 'Delta plains should populate deterministic Bangladeshi villages')
 
-let foundMangrove = false
-for (let x = -11000; x <= -6000; x += 250) {
-  const h = height(x, 5500)
-  if (h > 0.8 && vegetation(x, 5500, h).mangrove > 0.25) { foundMangrove = true; break }
+let islandSamples = 0, denseMangroveSamples = 0, foundGolpata = false
+for (let x = -11200; x <= -6800; x += 220) {
+  for (let z = 4800; z <= 6800; z += 220) {
+    const h = height(x, z)
+    const veg = vegetation(x, z, h)
+    if (h > 0.35) {
+      islandSamples++
+      if (veg.mangrove > 0.82) denseMangroveSamples++
+    } else if (h > -0.25 && h < 0.35 && veg.golpata > 0.25) {
+      foundGolpata = true
+    }
+  }
 }
-assert.ok(foundMangrove, 'Sundarbans region must produce mangrove vegetation on tidal islands')
+const sundCanopyRatio = denseMangroveSamples / Math.max(1, islandSamples)
+console.log(`✓ Sundarbans Closed-Canopy Island Coverage: ${(sundCanopyRatio * 100).toFixed(1)}% (${denseMangroveSamples}/${islandSamples}), Golpata=${foundGolpata}`)
+assert.ok(sundCanopyRatio > 0.82, `Sundarbans islands must have >82% closed-canopy mangrove density, got ${(sundCanopyRatio * 100).toFixed(1)}%`)
+assert.ok(foundGolpata, 'Sundarbans intertidal creek banks must populate Golpata water-palms')
 
 // 2. Physics checks: Upgraded Bush STOL speed
 const atmosphere = createAtmosphere()
@@ -48,7 +59,7 @@ const jetBurnerKmh = flight.tas * 3.6
 console.log('✓ Bengal Delta Jet Afterburner Speed:', jetBurnerKmh.toFixed(0), 'km/h')
 assert.ok(jetBurnerKmh > 1050, `Expected Bengal Jet afterburner > 1050 km/h, got ${jetBurnerKmh}`)
 
-// 4. Zero-Jitter Climb & Liftoff Stability check (both Bush STOL & Bengal Jet, plus low climb over ocean waves)
+// 4. Zero-Jitter Climb & Liftoff Stability + Effortless Climb/Descent Responsiveness
 for (const ac of ['bush', 'jet']) {
   flight.setAircraft(ac)
   flight.reset(AIRPORT.x, AIRPORT.elev + (ac === 'jet' ? 1.31 : 1.26), AIRPORT.z + 1100, 0, 0)
@@ -57,7 +68,7 @@ for (const ac of ['bush', 'jet']) {
   for (let i = 0; i < 1400; i++) {
     const pitchCmd = i > 140 ? 0.75 : 0
     flight.step(0.01, { pitch: pitchCmd, roll: 0, yaw: 0, flaps: false, boost: false, brake: false })
-    if (flight.ias > 22 && !flight.onGround) liftedOff = true
+    if (flight.ias > 20 && !flight.onGround) liftedOff = true
     else if (liftedOff && flight.onGround) groundBounces++
     if (liftedOff && flight.vel.y > 0.5) {
       guardDuringClimb = Math.max(guardDuringClimb, flight.guard)
@@ -65,12 +76,29 @@ for (const ac of ['bush', 'jet']) {
       if (Math.abs(flight.w.x) > 0.025) prevWx = flight.w.x
     }
   }
-  console.log(`✓ ${ac} Climb Stability: flips=${pitchRateSignFlips}, bounces=${groundBounces}, guard=${guardDuringClimb.toFixed(3)}, alt=${flight.pos.y.toFixed(1)}m`)
+  console.log(`✓ ${ac} Climb Stability: flips=${pitchRateSignFlips}, bounces=${groundBounces}, guard=${guardDuringClimb.toFixed(3)}, alt=${flight.pos.y.toFixed(1)}m, climbRate=${flight.vel.y.toFixed(1)}m/s`)
   assert.ok(liftedOff, `${ac} must lift off cleanly`)
   assert.equal(groundBounces, 0, `${ac} must lift off cleanly without runway bounce oscillation`)
   assert.equal(guardDuringClimb, 0, `${ac} Landing Guardian must stay at 0 while climbing`)
   assert.ok(pitchRateSignFlips <= 1, `${ac} must climb without pitch-rate oscillation, got ${pitchRateSignFlips} flips`)
+  assert.ok(flight.pos.y > (ac === 'jet' ? 250 : 180), `${ac} climb should be brisk and effortless, got alt=${flight.pos.y}`)
+
+  // Effortless pitch-down descent test at cruise altitude
+  flight.reset(AIRPORT.x, 480, AIRPORT.z, 0, ac === 'jet' ? 145 : 72)
+  for (let i = 0; i < 200; i++) {
+    flight.step(0.01, { pitch: -0.82, roll: 0, yaw: 0, flaps: false, boost: false, brake: false })
+  }
+  console.log(`✓ ${ac} Descent Responsiveness (2.0s): vel.y=${flight.vel.y.toFixed(1)} m/s, pitch=${(flight.pitch * 57.3).toFixed(1)}°`)
+  assert.ok(flight.vel.y < (ac === 'jet' ? -35 : -20), `${ac} descent must respond promptly without fighting pilot nose-down input`)
 }
+
+// Smart Auto-Throttle Takeoff Assist: starting from 0% gas on runway and simply holding Climb (pitch=0.85) lifts off effortlessly!
+flight.setAircraft('bush')
+flight.reset(AIRPORT.x, AIRPORT.elev + 1.26, AIRPORT.z + 1100, 0, 0)
+flight.gas = 0
+for (let i = 0; i < 1100; i++) flight.step(0.01, { pitch: 0.85, roll: 0, yaw: 0, flaps: false, boost: false, brake: false })
+console.log(`✓ Auto-Throttle Climb Assist from 0% gas: gas=${(flight.gas * 100).toFixed(0)}%, alt=${flight.pos.y.toFixed(1)}m`)
+assert.ok(!flight.onGround && flight.pos.y > 75, 'Pulling up from standstill on runway must auto-spool throttle and climb smoothly')
 
 // Low-altitude climb directly over rough Bay of Bengal Gerstner waves must NEVER trigger Landing Guardian shaking
 flight.setAircraft('bush')

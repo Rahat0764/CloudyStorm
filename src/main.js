@@ -294,10 +294,11 @@ async function boot() {
     const sp = SPAWNS[key] || SPAWNS.airport
     const cruiseSpd = sp.spd === 0 ? 0 : (flight.aircraftId === 'jet' ? sp.spd * 2.15 : sp.spd)
     const restH = flight.aircraftId === 'jet' ? 1.31 : 1.26
-    const gy = sp.spd === 0 ? AIRPORT.elev + restH : Math.max(sp.y, surface(sp.x, sp.z) + 55)
+    const gy = sp.spd === 0 ? AIRPORT.elev + restH : Math.max(sp.y, surface(sp.x, sp.z) + 52)
     flight.reset(sp.x, gy, sp.z, sp.h, cruiseSpd)
     syncInterpToFlight()
     activeModel().setCockpit(camMode === 1)
+    quality.warmup(2.2)
   }
   applySpawn('airport')
 
@@ -350,7 +351,10 @@ async function boot() {
     $('menu').hidden = playing
     $('hud').hidden = !playing
     audio.setRunning(playing)
-    if (playing && flyBtn) flyBtn.textContent = '▶ Resume Flight'
+    if (playing) {
+      quality.warmup(2.0)
+      if (flyBtn) flyBtn.textContent = '▶ Resume Flight'
+    }
   }
 
   const controls = createControls({
@@ -614,7 +618,10 @@ async function boot() {
       structures.update(dt, t, renderPos, false, null)
     }
 
-    if (!rendererApi.isSoftware && slowFrameStreak < 18 && quality.update(dt)) rendererApi.resize(camera)
+    if (playing && worldLoaded && !rendererApi.isSoftware && slowFrameStreak < 18 && quality.update(dt)) {
+      rendererApi.resize(camera)
+      if ($('qualityBtn')) $('qualityBtn').textContent = quality.label()
+    }
     if (playing) hud.update(dt, flight, quality, rendererApi.backend, structures.nextGatePos())
 
     try {
@@ -625,10 +632,9 @@ async function boot() {
       console.error(err)
     }
     const workMs = performance.now() - t0
-    if (workMs > 130) {
+    if (worldLoaded && playing && workMs > 140) {
       slowFrameStreak = Math.min(25, slowFrameStreak + 1)
       if (slowFrameStreak === 18) {
-        // Sustained software CPU rasterizer fallback only (never triggered by brief hardware GPU shader compilation!)
         rendererApi.pipeline = null
         rendererApi.renderer.shadowMap.enabled = false
         quality.scale = 0.52
@@ -676,7 +682,7 @@ async function boot() {
     ocean = await createOcean({ scene, quality, sky })
     underwater = await createUnderwater({ scene, quality, sky, ocean })
     ;[jungle, wildlife] = await Promise.all([
-      createJungle({ scene, quality, sky }),
+      createJungle({ scene, quality, sky, isSoftware: rendererApi.isSoftware }),
       createWildlife({ scene, quality }),
     ])
 
@@ -692,7 +698,15 @@ async function boot() {
       await new Promise((r) => setTimeout(r, 45))
     }
 
+    quality.warmup(2.5)
+    if ($('qualityBtn')) $('qualityBtn').textContent = quality.label()
+    rendererApi.resize(camera)
     worldLoaded = true
+    window.__csDebug = {
+      get visibleTerrain() { return terrain?.group?.children?.filter((m) => m.visible).length ?? 0 },
+      get totalTerrain() { return terrain?.group?.children?.length ?? 0 },
+      get backend() { return rendererApi.backend },
+    }
     updateInstallUi({
       pct: 100,
       downloadedBytes: TOTAL_ASSET_BYTES,
