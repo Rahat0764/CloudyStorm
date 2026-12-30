@@ -3,13 +3,18 @@ package com.cloudystorm.bengaldelta
 import android.annotation.SuppressLint
 import android.app.ActivityManager
 import android.app.GameManager
+import android.app.GameState
 import android.content.Context
+import android.content.pm.PackageManager
 import android.content.res.AssetManager
 import android.graphics.Color
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.opengl.EGL14
+import android.opengl.EGLConfig
+import android.opengl.GLES20
 import android.os.Build
 import android.os.Bundle
 import android.os.PerformanceHintManager
@@ -35,6 +40,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import java.io.ByteArrayInputStream
+import java.io.File
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -54,6 +60,11 @@ class MainActivity : AppCompatActivity(), SensorEventListener, Choreographer.Fra
     @Volatile private var activeGameModeName: String = "Performance"
     @Volatile private var totalRamGb: Double = 6.0
     @Volatile private var cpuCores: Int = Runtime.getRuntime().availableProcessors().coerceAtLeast(4)
+    @Volatile private var gpuRendererName: String = "Hardware GPU"
+    @Volatile private var gpuVendorName: String = ""
+    @Volatile private var gpuGlVersion: String = "OpenGL ES 3.2"
+    @Volatile private var vulkanVersionLabel: String = ""
+    @Volatile private var gpuTierHint: String = "medium"
 
     @Volatile private var gyroActive: Boolean = false
     @Volatile private var gyroRollDeg: Float = 0f
@@ -87,8 +98,10 @@ class MainActivity : AppCompatActivity(), SensorEventListener, Choreographer.Fra
 
         webView = WebView(this).apply {
             setBackgroundColor(Color.rgb(12, 34, 56))
-            // Force dedicated hardware GPU layer & highest foreground GPU renderer process priority
-            setLayerType(View.LAYER_TYPE_HARDWARE, null)
+            // NOTE: no LAYER_TYPE_HARDWARE here — an extra offscreen View layer forces one more
+            // full-screen copy per frame on top of Chromium's own GPU compositor (costly on
+            // mobile fill-rate). The WebView already draws through the hardware-accelerated
+            // window. Keep only the high renderer-process priority.
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
             }
@@ -148,6 +161,123 @@ class MainActivity : AppCompatActivity(), SensorEventListener, Choreographer.Fra
                 totalRamGb = (memInfo.totalMem.toDouble() / (1024.0 * 1024.0 * 1024.0))
             }
         }
+        probeNativeVulkanAndOpenGlEsGpu()
+        gpuTierHint = classifyHardwareGpuTier(gpuRendererName, totalRamGb, cpuCores)
+    }
+
+    // Queries the real Android SoC GPU silicon via native EGL14 / OpenGL ES 3.x + PackageManager Vulkan HAL
+    private fun probeNativeVulkanAndOpenGlEsGpu() {
+        try {
+            val features = packageManager.systemAvailableFeatures
+            var vkVer = 0
+            if (features != null) {
+                for (f in features) {
+                    if (f.name == PackageManager.FEATURE_VULKAN_HARDWARE_VERSION && f.version > vkVer) {
+                        vkVer = f.version
+                    }
+                }
+            }
+            if (vkVer > 0) {
+                val major = (vkVer ushr 22) and 0x3ff
+                val minor = (vkVer ushr 12) and 0x3ff
+                vulkanVersionLabel = "Vulkan $major.$minor"
+            }
+        } catch (_: Throwable) {}
+
+        var disp = EGL14.EGL_NO_DISPLAY
+        var surf = EGL14.EGL_NO_SURFACE
+        var ctx = EGL14.EGL_NO_CONTEXT
+        val prevDisp = EGL14.eglGetCurrentDisplay()
+        val prevDraw = EGL14.eglGetCurrentSurface(EGL14.EGL_DRAW)
+        val prevRead = EGL14.eglGetCurrentSurface(EGL14.EGL_READ)
+        val prevCtx = EGL14.eglGetCurrentContext()
+        try {
+            disp = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
+            if (disp == EGL14.EGL_NO_DISPLAY) return
+            val ver = IntArray(2)
+            if (!EGL14.eglInitialize(disp, ver, 0, ver, 1)) return
+            val cfgAttribs = intArrayOf(
+                EGL14.EGL_RENDERABLE_TYPE, 0x0040, // EGL_OPENGL_ES3_BIT_KHR
+                EGL14.EGL_SURFACE_TYPE, EGL14.EGL_PBUFFER_BIT,
+                EGL14.EGL_RED_SIZE, 8,
+                EGL14.EGL_GREEN_SIZE, 8,
+                EGL14.EGL_BLUE_SIZE, 8,
+                EGL14.EGL_NONE
+            )
+            val configs = arrayOfNulls<EGLConfig>(1)
+            val numCfg = IntArray(1)
+            if (!EGL14.eglChooseConfig(disp, cfgAttribs, 0, configs, 0, 1, numCfg, 0) || numCfg[0] == 0) return
+            val cfg = configs[0] ?: return
+            surf = EGL14.eglCreatePbufferSurface(disp, cfg, intArrayOf(EGL14.EGL_WIDTH, 1, EGL14.EGL_HEIGHT, 1, EGL14.EGL_NONE), 0)
+            ctx = EGL14.eglCreateContext(disp, cfg, EGL14.EGL_NO_CONTEXT, intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 3, EGL14.EGL_NONE), 0)
+            if (ctx == EGL14.EGL_NO_CONTEXT) {
+                ctx = EGL14.eglCreateContext(disp, cfg, EGL14.EGL_NO_CONTEXT, intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, EGL14.EGL_NONE), 0)
+            }
+            if (ctx != EGL14.EGL_NO_CONTEXT && surf != EGL14.EGL_NO_SURFACE && EGL14.eglMakeCurrent(disp, surf, surf, ctx)) {
+                GLES20.glGetString(GLES20.GL_RENDERER)?.trim()?.takeIf { it.isNotEmpty() }?.let { gpuRendererName = it }
+                GLES20.glGetString(GLES20.GL_VENDOR)?.trim()?.takeIf { it.isNotEmpty() }?.let { gpuVendorName = it }
+                GLES20.glGetString(GLES20.GL_VERSION)?.trim()?.takeIf { it.isNotEmpty() }?.let { gpuGlVersion = it }
+            }
+        } catch (_: Throwable) {
+        } finally {
+            try {
+                if (disp != EGL14.EGL_NO_DISPLAY) {
+                    if (prevCtx != EGL14.EGL_NO_CONTEXT && prevDisp != EGL14.EGL_NO_DISPLAY) {
+                        EGL14.eglMakeCurrent(prevDisp, prevDraw, prevRead, prevCtx)
+                    } else {
+                        EGL14.eglMakeCurrent(disp, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
+                    }
+                    if (surf != EGL14.EGL_NO_SURFACE) EGL14.eglDestroySurface(disp, surf)
+                    if (ctx != EGL14.EGL_NO_CONTEXT) EGL14.eglDestroyContext(disp, ctx)
+                }
+            } catch (_: Throwable) {}
+        }
+    }
+
+    // Classifies real Android GPU silicon (prevents 8GB RAM budget Mali-G57 / Adreno 610 phones from choking on flagship High)
+    private fun classifyHardwareGpuTier(renderer: String, ramGb: Double, cores: Int): String {
+        val r = renderer.lowercase(Locale.US)
+        if (r.contains("immortalis") || r.contains("xclipse 9")) return "high"
+        val adrenoMatch = Regex("adreno[^0-9]*([0-9]{3,4})").find(r)
+        if (adrenoMatch != null) {
+            val num = adrenoMatch.groupValues[1].toIntOrNull() ?: 0
+            return when {
+                num >= 730 || num in 660..699 -> if (ramGb >= 5.5) "high" else "medium"
+                num in 710..729 || num in 640..659 -> "medium"
+                num in 618..639 -> if (ramGb >= 5.5) "medium" else "low"
+                else -> "low"
+            }
+        }
+        val maliGMatch = Regex("mali-g([0-9]{2,3})").find(r)
+        if (maliGMatch != null) {
+            val num = maliGMatch.groupValues[1].toIntOrNull() ?: 0
+            return when {
+                num >= 710 || num in 78..99 -> if (ramGb >= 6.5) "high" else "medium"
+                num in 610..709 || num in 76..77 || num == 68 -> "medium"
+                else -> "low"
+            }
+        }
+        if (r.contains("powervr") || r.contains("ge8") || r.contains("rogue")) return "low"
+        if (ramGb >= 10.5 && cores >= 8) return "high"
+        return if (ramGb >= 5.2 && cores >= 6) "medium" else "low"
+    }
+
+    private fun setNativeGameplayState(isLoading: Boolean, isPlaying: Boolean) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            try {
+                val gm = getSystemService(GameManager::class.java)
+                val mode = when {
+                    isLoading -> GameState.MODE_NONE
+                    isPlaying -> GameState.MODE_GAMEPLAY_UNINTERRUPTIBLE
+                    else -> GameState.MODE_GAMEPLAY_INTERRUPTIBLE
+                }
+                gm?.setGameState(GameState(isLoading, mode))
+            } catch (_: Throwable) {}
+        }
+        if (isPlaying) {
+            // Re-pin ADPF thread group once Chromium GPU & Renderer threads are live!
+            initAdpfPerformanceSession()
+        }
     }
 
     private fun unlockHighRefreshDisplayAndGameMode() {
@@ -168,7 +298,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener, Choreographer.Fra
             }
         }
 
-        // Select highest native resolution + highest refresh-rate display mode (90Hz / 120Hz / 144Hz!)
+        // Keep current panel resolution (never force QHD+ 1440p) while unlocking max refresh rate (90/120/144Hz!)
         @Suppress("DEPRECATION")
         val disp = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) display else windowManager.defaultDisplay
         if (disp != null) {
@@ -177,10 +307,9 @@ class MainActivity : AppCompatActivity(), SensorEventListener, Choreographer.Fra
                 val bestMode = if (batterySaverGameMode) {
                     modes.minByOrNull { kotlin.math.abs(it.refreshRate - 60f) } ?: disp.mode
                 } else {
-                    modes.maxWithOrNull(
-                        compareBy<android.view.Display.Mode> { it.physicalWidth.toLong() * it.physicalHeight.toLong() }
-                            .thenBy { it.refreshRate }
-                    ) ?: disp.mode
+                    val cur = disp.mode
+                    modes.filter { it.physicalWidth == cur.physicalWidth && it.physicalHeight == cur.physicalHeight }
+                        .maxByOrNull { it.refreshRate } ?: cur
                 }
                 activeRefreshHz = bestMode.refreshRate.coerceIn(60f, 165f)
                 window.attributes = window.attributes.apply {
@@ -192,13 +321,39 @@ class MainActivity : AppCompatActivity(), SensorEventListener, Choreographer.Fra
             }
         }
 
-        // Engage Android Sustained Performance Mode when supported by SoC thermal HAL
         val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
         if (pm?.isSustainedPerformanceModeSupported == true && !batterySaverGameMode) {
             try {
                 window.setSustainedPerformanceMode(true)
             } catch (_: Throwable) {}
         }
+        setNativeGameplayState(isLoading = true, isPlaying = false)
+    }
+
+    private fun discoverHotEngineThreadIds(): IntArray {
+        val mainTid = Process.myTid()
+        val picked = LinkedHashSet<Int>()
+        picked.add(mainTid)
+        try {
+            val taskDir = File("/proc/self/task")
+            val dirs = taskDir.listFiles()
+            if (dirs != null) {
+                for (d in dirs) {
+                    if (picked.size >= 5) break
+                    val tid = d.name.toIntOrNull() ?: continue
+                    val comm = try { File(d, "comm").readText().trim() } catch (_: Throwable) { "" }
+                    if (comm.startsWith("CrGpuMain") ||
+                        comm.startsWith("CrRendererMain") ||
+                        comm.startsWith("Compositor") ||
+                        comm.startsWith("VizCompositor") ||
+                        comm.startsWith("RenderThread")
+                    ) {
+                        picked.add(tid)
+                    }
+                }
+            }
+        } catch (_: Throwable) {}
+        return picked.toIntArray()
     }
 
     private fun initAdpfPerformanceSession() {
@@ -207,7 +362,12 @@ class MainActivity : AppCompatActivity(), SensorEventListener, Choreographer.Fra
                 hintSession?.close()
                 val phm = getSystemService(PerformanceHintManager::class.java)
                 val targetDurationNs = (1_000_000_000.0 / activeRefreshHz.coerceAtLeast(60f)).toLong()
-                hintSession = phm?.createHintSession(intArrayOf(Process.myTid()), targetDurationNs)
+                val tids = discoverHotEngineThreadIds()
+                hintSession = try {
+                    phm?.createHintSession(tids, targetDurationNs)
+                } catch (_: Throwable) {
+                    phm?.createHintSession(intArrayOf(Process.myTid()), targetDurationNs)
+                }
             } catch (_: Throwable) {
                 hintSession = null
             }
@@ -216,12 +376,8 @@ class MainActivity : AppCompatActivity(), SensorEventListener, Choreographer.Fra
 
     override fun doFrame(frameTimeNanos: Long) {
         if (!choreographerRunning) return
-        if (lastFrameVsyncNs != 0L && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val deltaNs = (frameTimeNanos - lastFrameVsyncNs).coerceIn(2_000_000L, 50_000_000L)
-            try {
-                hintSession?.reportActualWorkDuration(deltaNs)
-            } catch (_: Throwable) {}
-        }
+        // Real per-frame work durations come from JS (`reportFrameNs`); reporting vsync deltas
+        // here would always equal the target and tell ADPF that no boost is needed.
         lastFrameVsyncNs = frameTimeNanos
         Choreographer.getInstance().postFrameCallback(this)
     }
@@ -360,6 +516,24 @@ class MainActivity : AppCompatActivity(), SensorEventListener, Choreographer.Fra
         fun getGameMode(): String = activeGameModeName
 
         @JavascriptInterface
+        fun getGpuRenderer(): String = gpuRendererName
+
+        @JavascriptInterface
+        fun getGpuApiInfo(): String {
+            return if (vulkanVersionLabel.isNotEmpty()) "$vulkanVersionLabel • $gpuGlVersion" else gpuGlVersion
+        }
+
+        @JavascriptInterface
+        fun getGpuTierHint(): String = gpuTierHint
+
+        @JavascriptInterface
+        fun setGameplayState(isLoading: Boolean, isPlaying: Boolean) {
+            runOnUiThread {
+                setNativeGameplayState(isLoading, isPlaying)
+            }
+        }
+
+        @JavascriptInterface
         fun reportFrameNs(workNs: Long) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 val clamped = workNs.coerceIn(500_000L, 60_000_000L)
@@ -421,7 +595,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener, Choreographer.Fra
             val assetRelPath = if (rawPath.isEmpty()) "www/index.html" else "www/$rawPath"
 
             return try {
-                val stream = assetManager.open(assetRelPath, AssetManager.ACCESS_STREAMING)
+                val stream = assetManager.open(assetRelPath, AssetManager.ACCESS_RANDOM)
                 val mime = mimeTypeFor(assetRelPath)
                 val encoding = if (mime.startsWith("text/") || mime == "application/json" || mime == "application/manifest+json") "UTF-8" else null
                 WebResourceResponse(mime, encoding, 200, "OK", corsHeaders, stream)

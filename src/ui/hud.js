@@ -202,13 +202,18 @@ export function createHud({ radarCanvas }) {
   }
 
   let uiTimer = 0
+  let radarTimer = 1
   function update(dt, flight, quality, backend, nextGatePos) {
     if (tipTimer > 0) {
       tipTimer -= dt
       if (tipTimer <= 0 && tipEl) tipEl.hidden = true
     }
 
-    drawRadar(flight, nextGatePos)
+    radarTimer += dt
+    if (radarTimer >= 0.05) {
+      radarTimer = 0
+      drawRadar(flight, nextGatePos)
+    }
 
     // Throttle HUD update
     const pct = flight.boostActive ? 110 : Math.round(flight.gas * 100)

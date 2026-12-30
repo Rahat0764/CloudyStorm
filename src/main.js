@@ -14,7 +14,8 @@ import {
   checkInstallStatus, installGameAssets, formatMB, formatSpeed, formatEta, TOTAL_ASSET_BYTES,
 } from './core/installer.js'
 import {
-  isNativeApk, nativeCpuCores, nativeRefreshHz, nativeGameModeLabel, nativeReportFrameNs,
+  isNativeApk, nativeCpuCores, nativeRefreshHz, nativeGameModeLabel,
+  nativeGpuApiInfo, nativeSetGameplayState, nativeReportFrameNs,
 } from './core/native.js'
 import { height, AIRPORT, riverX } from './world/map.js'
 import { createTerrain } from './world/terrain.js'
@@ -364,6 +365,7 @@ async function boot() {
     $('menu').hidden = playing
     $('hud').hidden = !playing
     audio.setRunning(playing)
+    if (isNativeApk()) nativeSetGameplayState(false, playing)
     if (playing) {
       quality.warmup(2.0)
       if (flyBtn) flyBtn.textContent = '▶ Resume Flight'
@@ -555,8 +557,10 @@ async function boot() {
   let simAcc = 0
 
   let slowFrameStreak = 0
+  let stableFor = 0, backendMarked = false
   function scheduleNext() {
-    if (rendererApi.isSoftware || slowFrameStreak >= 18) {
+    // Slideshow throttling is strictly for headless CPU software rasterizers, never real phone GPUs!
+    if (rendererApi.isSoftware && slowFrameStreak >= 18) {
       setTimeout(() => requestAnimationFrame(frame), playing ? 180 : 250)
     } else {
       requestAnimationFrame(frame)
@@ -647,6 +651,10 @@ async function boot() {
       if ($('qualityBtn')) $('qualityBtn').textContent = quality.label()
     }
     if (playing) hud.update(dt, flight, quality, rendererApi.backend, structures.nextGatePos())
+    if (!backendMarked && playing && worldLoaded) {
+      stableFor += dt
+      if (stableFor > 6) { backendMarked = true; rendererApi.markStable?.() }
+    }
 
     try {
       rendererApi.render(scene, camera)
@@ -657,7 +665,7 @@ async function boot() {
     }
     const workMs = performance.now() - t0
     if (isNativeApk()) nativeReportFrameNs(workMs * 1e6)
-    if (worldLoaded && playing && workMs > 140) {
+    if (rendererApi.isSoftware && worldLoaded && playing && workMs > 140) {
       slowFrameStreak = Math.min(25, slowFrameStreak + 1)
       if (slowFrameStreak === 18) {
         rendererApi.pipeline = null
@@ -744,16 +752,18 @@ async function boot() {
     if ($('lightBtn')) $('lightBtn').textContent = sky.presetName()
     rendererApi.resize(camera)
     worldLoaded = true
+    if (nativeMode) nativeSetGameplayState(false, false)
+    const apiInfo = nativeMode ? nativeGpuApiInfo() : ''
     updateInstallUi({
       pct: 100,
       downloadedBytes: TOTAL_ASSET_BYTES,
       totalBytes: TOTAL_ASSET_BYTES,
       remainingBytes: 0,
       etaSec: nativeMode
-        ? `Full Offline APK • ${nativeCpuCores()}C • ${nativeRefreshHz()}Hz • ${rendererApi.backend}`
+        ? `Offline APK • ${nativeCpuCores()}C • ${nativeRefreshHz()}Hz • ${rendererApi.backend}`
         : `Offline Ready • ${rendererApi.backend}`,
       note: nativeMode
-        ? `✓ Full Offline Android Engine (${nativeGameModeLabel()} CPU/GPU Mode • Zero internet required)`
+        ? `✓ Hardware GPU (${apiInfo || rendererApi.backend} • ${nativeGameModeLabel()} Mode • 100% Offline)`
         : `✓ Installed in browser (${formatMB(TOTAL_ASSET_BYTES)}) • Stays saved for instant offline play`,
     })
 

@@ -44,31 +44,38 @@ jobs:
             yes | "$SDK_MGR" --licenses >/dev/null || true
           fi
 
-      - name: Generate signing keystore & build signed Release APK
+      - name: Restore stable signing keystore & build signed Release APK
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
         run: |
           mkdir -p android/keystore
+          if [ -n "$ANDROID_KEYSTORE_B64" ]; then
+            # Same key every release => users can update in place without uninstalling.
+            echo "$ANDROID_KEYSTORE_B64" | base64 -d > android/keystore/cloudystorm-release.p12
+          else
           keytool -genkeypair -v -storetype PKCS12 \
             -keystore android/keystore/cloudystorm-release.p12 \
             -alias cloudystorm -keyalg RSA -keysize 2048 -validity 10000 \
             -storepass cloudystorm2026 -keypass cloudystorm2026 \
             -dname "CN=CloudyStorm Bengal Delta, OU=Game Engine, O=Rahat0764, L=Dhaka, S=Dhaka, C=BD"
+          fi
           gradle -p android assembleRelease --no-daemon
           cp android/app/build/outputs/apk/release/app-release.apk CloudyStorm-BengalDelta-Offline.apk
 
-      - name: Upload Offline APK to GitHub Release v2.0.0
+      - name: Upload Offline APK to GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="${GITHUB_REF_NAME}"
           if [[ "$TAG" != v* ]]; then
-            TAG="v2.0.0"
+            TAG="v2.0.1"
           fi
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" CloudyStorm-BengalDelta-Offline.apk --clobber
           else
             gh release create "$TAG" CloudyStorm-BengalDelta-Offline.apk \
               --title "CloudyStorm $TAG — Full Offline Android Game APK" \
-              --notes "100% Full Offline Android Game APK (86 MB) with Android GameMode, ADPF Big/Prime CPU hinting, and 120Hz GPU unlock."
+              --notes "Full offline Android APK. Renders on the phone GPU via Vulkan (WebGPU) when available, otherwise OpenGL ES 3 (WebGL2). Mobile pixel budget, lighter terrain shader, steady 60 FPS frame pacing."
           fi
 
       - name: Upload Offline APK Workflow Artifact

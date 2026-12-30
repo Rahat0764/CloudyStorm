@@ -9,7 +9,7 @@ export const TIERS = {
 }
 export const TIER_ORDER = ['low', 'medium', 'high', 'ultra']
 
-import { isNativeApk, nativeCpuCores, nativeRamGb, nativeRefreshHz } from './native.js'
+import { isNativeApk, nativeCpuCores, nativeRamGb, nativeRefreshHz, nativeGpuTierHint } from './native.js'
 
 export function isMobileDevice() {
   if (isNativeApk()) return true
@@ -23,10 +23,11 @@ function detectTier() {
   const mem = nativeRamGb()
   const cores = nativeCpuCores()
   if (isNativeApk()) {
-    // Native Android GameMode unlocks sustained Big/Prime CPU & Adreno/Mali GPU clocks!
-    if (mem >= 7.5 && cores >= 8) return 'high'
-    if (mem >= 5.5 && cores >= 6) return 'high'
-    return mem >= 3.8 ? 'medium' : 'low'
+    // Use real Android EGL14/GLES32 silicon GPU probe (Adreno / Mali / Immortalis / Xclipse) first!
+    const gpuHint = nativeGpuTierHint()
+    if (gpuHint && TIERS[gpuHint]) return gpuHint
+    if (mem >= 10.5 && cores >= 8) return 'high'
+    return mem >= 5.2 && cores >= 6 ? 'medium' : 'low'
   }
   if (mobile) {
     if (mem >= 8 && cores >= 8) return 'high'
@@ -87,9 +88,10 @@ export function createQuality() {
     else { lowFor = highFor = 0 }
 
     if (lowFor >= 2.4) {
-      const s = Math.max(q.settings.minScale, q.scale - 0.06)
+      const minS = q.isMobile ? Math.min(0.68, q.settings.minScale) : q.settings.minScale
+      const s = Math.max(minS, q.scale - 0.06)
       if (s !== q.scale) { q.scale = s; changed = true }
-      else if (q.auto && lowFor >= 6.0) {
+      else if (q.auto && lowFor >= (q.isMobile ? 3.6 : 6.0)) {
         const i = TIER_ORDER.indexOf(q.tier)
         if (i > 0) { q.tier = TIER_ORDER[i - 1]; q.scale = 1; q.warmup(2.0); for (const f of listeners) f(q) }
         lowFor = 0

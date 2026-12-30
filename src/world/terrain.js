@@ -6,13 +6,55 @@ import * as THREE from 'three/webgpu'
 import {
   Fn, attribute, texture, positionWorld, normalWorld, cameraPosition, transformNormalToView,
   vec2, vec3, float, int, mix, smoothstep, clamp, fract, floor, sin, dot, max, min,
-  mx_fractal_noise_float, uniform, normalize, step,
+  uniform, normalize, step,
 } from 'three/tsl'
 import { loadTextureArray, assetUrl } from '../core/textures.js'
 import { isNativeApk, nativeCpuCores } from '../core/native.js'
 
 const ROOT = 65536
-const N = 32 // cells per chunk side
+const N = 48 // 2.25x finer chunk mesh grid (smooth shorelines & mountain ridges with 0 extra draw calls)
+
+// Tileable 3-channel fBm noise baked once on the CPU (R: macro, G: micro, B: puddles).
+// Replaces 4 per-pixel `mx_fractal_noise_float` calls (~120 ALU ops each) with 3 cheap
+// texture fetches — the terrain fragment shader is the most-covered surface on screen.
+function makeNoiseTexture(size = 256) {
+  const data = new Uint8Array(size * size * 4)
+  const lattice = (period, seed) => {
+    const g = new Float32Array(period * period)
+    let x = seed * 9301 + 49297
+    for (let i = 0; i < g.length; i++) { x = (x * 9301 + 49297) % 233280; g[i] = x / 233280 }
+    return g
+  }
+  const smooth = (t) => t * t * (3 - 2 * t)
+  const valueNoise = (g, period, u, v) => {
+    const x = u * period, y = v * period
+    const xi = Math.floor(x), yi = Math.floor(y), xf = smooth(x - xi), yf = smooth(y - yi)
+    const at = (i, j) => g[((j % period + period) % period) * period + ((i % period + period) % period)]
+    const a = at(xi, yi), b = at(xi + 1, yi), c = at(xi, yi + 1), d = at(xi + 1, yi + 1)
+    return a + (b - a) * xf + (c - a) * yf + (a - b - c + d) * xf * yf
+  }
+  const fbm = (seed, octaves, base) => {
+    const gs = []; for (let o = 0; o < octaves; o++) gs.push(lattice(base << o, seed + o * 17))
+    return (u, v) => {
+      let sum = 0, amp = 0.5, norm = 0
+      for (let o = 0; o < octaves; o++) { sum += valueNoise(gs[o], base << o, u, v) * amp; norm += amp; amp *= 0.5 }
+      return sum / norm
+    }
+  }
+  const fr = fbm(3, 4, 4), fg = fbm(11, 3, 8), fb = fbm(23, 3, 16)
+  for (let j = 0; j < size; j++) for (let i = 0; i < size; i++) {
+    const u = i / size, v = j / size, k = (j * size + i) * 4
+    data[k] = Math.round(fr(u, v) * 255); data[k + 1] = Math.round(fg(u, v) * 255)
+    data[k + 2] = Math.round(fb(u, v) * 255); data[k + 3] = 255
+  }
+  const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat)
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping
+  tex.magFilter = THREE.LinearFilter
+  tex.minFilter = THREE.LinearMipmapLinearFilter
+  tex.generateMipmaps = true
+  tex.needsUpdate = true
+  return tex
+}
 
 function makeIndex(n) {
   const g = n + 3, idx = new Uint32Array((g - 1) * (g - 1) * 6)
@@ -41,6 +83,9 @@ export async function createTerrain({ scene, quality, sky, onProgress }) {
   ])
 
   const uTime = uniform(0)
+  // Mobile "lite" shader path: single-scale texture taps + 2-tap detail normal.
+  const lite = !!quality.isMobile
+  const noiseTex = makeNoiseTexture(256)
   const material = new THREE.MeshStandardNodeMaterial({ fog: false })
   const sA = attribute('splatA', 'vec4')
   const sB = attribute('splatB', 'vec4')
@@ -57,7 +102,13 @@ export async function createTerrain({ scene, quality, sky, onProgress }) {
     const uvCliffA = cliffCoord.div(7.5)
     const uvCliffB = cliffCoord.div(46.0).add(vec2(0.19, 0.43))
     const blendFar = far.mul(0.56).add(0.22)
-    const sample = (tex, layer) => mix(texture(tex, uvA).depth(int(layer)), texture(tex, uvB).depth(int(layer)), blendFar)
+    const uvM = wp.div(14.5)
+    // Primary ground biomes use dual-scale anti-tiling even on mobile (prevents repeating wallpaper squares!)
+    // while secondary biomes use single-scale on mobile to save 3 texture fetches per pixel.
+    const samplePrimary = (tex, layer) => mix(texture(tex, uvA).depth(int(layer)), texture(tex, uvB).depth(int(layer)), blendFar)
+    const sampleSecondary = lite
+      ? (tex, layer) => texture(tex, uvM).depth(int(layer))
+      : samplePrimary
     const sampleCliff = (tex, layer) => mix(texture(tex, uvCliffA).depth(int(layer)), texture(tex, uvCliffB).depth(int(layer)), blendFar)
 
     // Per-pixel slope detection forces steep faces (>30°) to bare eroded cliff rock PBR (2/6 PBR Materials!)
@@ -65,32 +116,35 @@ export async function createTerrain({ scene, quality, sky, onProgress }) {
     const pixelCliff = smoothstep(0.86, 0.56, ny)
 
     const wSand = sA.x, wGrass = sA.y, wMud = sA.z, wRock = sA.w
-    const wForest = sB.x, wPaddy = sB.y, wSnow = sB.z, wet = sB.w
+    const wForest = sB.x, wPaddy = sB.y, wSnow = sB.z
+    // Per-pixel elevation shoreline wetness & beach margin eliminates vertex-grid stair-stepped coastlines!
+    const pixelWet = smoothstep(2.45, -0.15, wy)
+    const wet = max(sB.w.mul(0.35), pixelWet)
 
-    const macro = mx_fractal_noise_float(vec3(wp.div(820.0), 0.0), 3, 2.0, 0.5).mul(0.5).add(0.5)
-    const micro = mx_fractal_noise_float(vec3(wp.div(38.0), 1.0), 2, 2.0, 0.5).mul(0.5).add(0.5)
-    const puddleNoise = mx_fractal_noise_float(vec3(wp.div(19.0), 2.3), 2, 2.0, 0.5).mul(0.5).add(0.5)
+    const macro = texture(noiseTex, wp.div(2400.0)).x
+    const micro = texture(noiseTex, wp.div(160.0)).y
+    const puddleNoise = texture(noiseTex, wp.div(150.0).add(vec2(0.31, 0.77))).z
 
     // Natural alluvial soil / dirt veins in transition banks & foothills
     const dirtMask = smoothstep(0.58, 0.86, micro).mul(wGrass.add(wForest.mul(0.5))).mul(0.38)
 
-    const cSand = sample(diff, 0).rgb.mul(vec3(0.96, 0.91, 0.82))
-    const cDirt = sample(diff, 6).rgb.mul(vec3(0.86, 0.76, 0.65))
-    const cGrassRaw = sample(diff, 1).rgb.mul(mix(vec3(0.44, 0.70, 0.30), vec3(0.74, 0.86, 0.46), macro))
+    const cSand = samplePrimary(diff, 0).rgb.mul(vec3(0.96, 0.90, 0.80))
+    const cDirt = sampleSecondary(diff, 6).rgb.mul(vec3(0.86, 0.76, 0.65))
+    const cGrassRaw = samplePrimary(diff, 1).rgb.mul(mix(vec3(0.38, 0.68, 0.25), vec3(0.68, 0.84, 0.40), macro))
     const cGrass = mix(cGrassRaw, cDirt, dirtMask)
-    const cMud = sample(diff, 2).rgb.mul(vec3(0.56, 0.52, 0.45))
+    const cMud = sampleSecondary(diff, 2).rgb.mul(vec3(0.54, 0.50, 0.43))
 
     // Geological strata & dark erosion gully contrast on bare cliff faces
-    const strata = sin(wy.mul(0.48).add(macro.mul(5.5))).mul(0.17).add(0.85)
-    const cliffDetail = micro.mul(0.28).add(0.85)
-    const cRock = sampleCliff(diff, 3).rgb.mul(vec3(0.72, 0.70, 0.68)).mul(strata).mul(cliffDetail)
+    const strata = sin(wy.mul(0.48).add(macro.mul(5.5))).mul(0.18).add(0.84)
+    const cliffDetail = micro.mul(0.30).add(0.84)
+    const cRock = sampleCliff(diff, 3).rgb.mul(vec3(0.74, 0.71, 0.68)).mul(strata).mul(cliffDetail)
 
     // Deep mossy rainforest humus + sun-dappled sub-canopy shadow
     const canopyDapple = micro.mul(0.58).add(puddleNoise.mul(0.42))
-    const forestBase = sample(diff, 4).rgb.mul(mix(vec3(0.17, 0.33, 0.13), vec3(0.33, 0.52, 0.23), canopyDapple))
-    const farCanopyVelvet = mix(vec3(0.10, 0.24, 0.09), vec3(0.20, 0.38, 0.15), macro.mul(0.6).add(canopyDapple.mul(0.4)))
+    const forestBase = samplePrimary(diff, 4).rgb.mul(mix(vec3(0.15, 0.34, 0.12), vec3(0.31, 0.53, 0.21), canopyDapple))
+    const farCanopyVelvet = mix(vec3(0.09, 0.25, 0.08), vec3(0.19, 0.40, 0.14), macro.mul(0.6).add(canopyDapple.mul(0.4)))
     const cForest = mix(forestBase, farCanopyVelvet, smoothstep(320.0, 1800.0, dist))
-    const cSnow = sample(diff, 5).rgb.mul(1.04)
+    const cSnow = sampleSecondary(diff, 5).rgb.mul(1.04)
 
     // Bengal Paddy Fields: irrigated plots, earthen bunds, crop stages & mirror-flooded rice plots
     const plot = wp.div(vec2(44.0, 29.0))
@@ -108,6 +162,10 @@ export async function createTerrain({ scene, quality, sky, onProgress }) {
 
     let col = cSand.mul(wSand).add(cGrass.mul(wGrass)).add(cMud.mul(wMud)).add(cRock.mul(wRock))
       .add(cForest.mul(wForest)).add(cPaddy.mul(wPaddy)).add(cSnow.mul(wSnow))
+    // Smooth per-pixel alluvial riverbank / beach margin right along water level (0m .. 1.9m)
+    const shoreBand = smoothstep(2.1, 0.35, wy).mul(smoothstep(-1.4, -0.05, wy)).mul(float(1.0).sub(pixelCliff))
+    const shoreTint = mix(cMud, cSand, clamp(wSand.mul(1.6).add(0.25), 0.0, 1.0))
+    col = mix(col, shoreTint, shoreBand.mul(0.62))
     // Override steep per-pixel slopes with crisp tri-planar bare eroded cliff rock!
     col = mix(col, cRock, pixelCliff)
 
@@ -118,7 +176,7 @@ export async function createTerrain({ scene, quality, sky, onProgress }) {
 
     // Wet shoreline & monsoon puddle darkening
     const puddle = smoothstep(0.64, 0.86, puddleNoise).mul(wet.mul(0.75).add(wMud.mul(0.45)))
-    col = col.mul(float(1.0).sub(wet.mul(0.38)).sub(puddle.mul(0.18)))
+    col = col.mul(float(1.0).sub(wet.mul(0.36)).sub(puddle.mul(0.18)))
 
     // Directional Mie + Rayleigh Atmospheric Scattering & Golden Valley Haze (4/6!)
     if (sky?.applyAerialPerspective) {
@@ -130,11 +188,12 @@ export async function createTerrain({ scene, quality, sky, onProgress }) {
   // Micro-modulated roughness: bare rock cliffs have crisp mineral specular, puddles & flooded paddies mirror the sky
   const roughness = Fn(() => {
     const wp = positionWorld.xz
+    const wy = positionWorld.y
     const dist = positionWorld.distance(cameraPosition)
     const far = smoothstep(80.0, 1600.0, dist)
-    const wet = sB.w
+    const wet = max(sB.w.mul(0.35), smoothstep(2.45, -0.15, wy))
     const pixelCliff = smoothstep(0.86, 0.56, clamp(normalWorld.y, 0.0, 1.0))
-    const puddleNoise = mx_fractal_noise_float(vec3(wp.div(19.0), 2.3), 2, 2.0, 0.5).mul(0.5).add(0.5)
+    const puddleNoise = texture(noiseTex, wp.div(150.0).add(vec2(0.31, 0.77))).z
     const puddle = smoothstep(0.64, 0.86, puddleNoise).mul(wet.mul(0.85).add(sA.z.mul(0.5)))
 
     const plot = wp.div(vec2(44.0, 29.0))
@@ -164,8 +223,10 @@ export async function createTerrain({ scene, quality, sky, onProgress }) {
     const pixelCliff = smoothstep(0.86, 0.56, clamp(normalWorld.y, 0.0, 1.0))
     const n = (layer) => texture(nor, uvA).depth(int(layer)).xyz.mul(2.0).sub(1.0)
     const nRockCliff = texture(nor, uvCliff).depth(int(3)).xyz.mul(2.0).sub(1.0).mul(1.45)
-    const tnFlat = n(0).mul(sA.x).add(n(1).mul(sA.y)).add(n(2).mul(sA.z)).add(n(3).mul(sA.w).mul(1.35))
-      .add(n(4).mul(sB.x)).add(n(1).mul(sB.y)).add(n(5).mul(sB.z))
+    const tnFlat = lite
+      ? mix(n(1), n(0).mul(0.55), clamp(sA.x.add(sA.z), 0.0, 1.0))
+      : n(0).mul(sA.x).add(n(1).mul(sA.y)).add(n(2).mul(sA.z)).add(n(3).mul(sA.w).mul(1.35))
+        .add(n(4).mul(sB.x)).add(n(1).mul(sB.y)).add(n(5).mul(sB.z))
     const tn = mix(tnFlat, nRockCliff, pixelCliff)
     const gn = normalWorld
     const pert = normalize(vec3(gn.x.add(tn.x.mul(strength)), gn.y, gn.z.sub(tn.y.mul(strength))))
@@ -221,7 +282,8 @@ export async function createTerrain({ scene, quality, sky, onProgress }) {
     mesh.position.set(c.x0 + hs, 0, c.z0 + hs)
     mesh.matrixAutoUpdate = false; mesh.updateMatrix()
     mesh.receiveShadow = true
-    mesh.castShadow = c.size <= 1024
+    // Only elevated mountain chunks cast terrain self-shadows — saves dozens of shadow draw calls over flat delta!
+    mesh.castShadow = !quality.isMobile && c.size <= 1024 && maxY > 36
     mesh.visible = false
     group.add(mesh)
     c.mesh = mesh; c.state = 'ready'

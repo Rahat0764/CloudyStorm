@@ -80,7 +80,7 @@ export async function loadTextureArray(urls, { size = 1024, srgb = true, onProgr
   tex.minFilter = THREE.LinearMipmapLinearFilter
   tex.magFilter = THREE.LinearFilter
   tex.generateMipmaps = true
-  tex.anisotropy = 8
+  tex.anisotropy = isNativeApk() ? 4 : 8
   tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace
   tex.needsUpdate = true
   return tex
@@ -93,7 +93,7 @@ export async function loadTexture(url, { srgb = true, repeat = true } = {}) {
     const tex = await new THREE.TextureLoader().loadAsync(objUrl)
     tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace
     if (repeat) tex.wrapS = tex.wrapT = THREE.RepeatWrapping
-    tex.anisotropy = 8
+    tex.anisotropy = isNativeApk() ? 4 : 8
     return tex
   } finally {
     URL.revokeObjectURL(objUrl)

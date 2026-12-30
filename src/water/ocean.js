@@ -239,7 +239,9 @@ export async function createOcean({ scene, quality, sky }) {
   group.name = 'ocean'
   scene.add(group)
 
-  const innerSegs = quality.settings.water === 'low' ? 140 : quality.settings.water === 'medium' ? 210 : 280
+  const innerSegs = quality.isMobile
+    ? (quality.settings.water === 'low' ? 112 : quality.settings.water === 'medium' ? 160 : 210)
+    : (quality.settings.water === 'low' ? 140 : quality.settings.water === 'medium' ? 210 : 280)
   const innerSize = 5600
   const innerStep = innerSize / innerSegs
   const innerGeo = new THREE.PlaneGeometry(innerSize, innerSize, innerSegs, innerSegs)
@@ -280,7 +282,7 @@ export async function createOcean({ scene, quality, sky }) {
     return g
   }
 
-  const outerMesh = new THREE.Mesh(buildOuterRingGeo(innerSize * 0.5, 46000, 112), mat)
+  const outerMesh = new THREE.Mesh(buildOuterRingGeo(innerSize * 0.5, 46000, quality.isMobile ? 84 : 112), mat)
   outerMesh.frustumCulled = false
   outerMesh.receiveShadow = true
   group.add(outerMesh)
@@ -289,6 +291,9 @@ export async function createOcean({ scene, quality, sky }) {
     uTime.value = time
     const wind = weather ? weather.wind : 4.0
     uWaveScale.value = THREE.MathUtils.clamp(0.65 + wind * 0.095, 0.55, 1.85)
+    // Hardware backface culling when camera is above waves (99.9% of flight); DoubleSide only underwater!
+    const wantSide = cameraPos.y > 1.8 ? THREE.FrontSide : THREE.DoubleSide
+    if (mat.side !== wantSide) { mat.side = wantSide; mat.needsUpdate = true }
 
     const sx = Math.round(cameraPos.x / innerStep) * innerStep
     const sz = Math.round(cameraPos.z / innerStep) * innerStep

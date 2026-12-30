@@ -57,6 +57,39 @@ export function nativeGameModeLabel() {
   return 'Performance'
 }
 
+export function nativeGpuRenderer() {
+  const b = getNativeBridge()
+  if (b && typeof b.getGpuRenderer === 'function') {
+    try { return String(b.getGpuRenderer() || '').trim() } catch { /* ignore */ }
+  }
+  return ''
+}
+
+export function nativeGpuApiInfo() {
+  const b = getNativeBridge()
+  if (b && typeof b.getGpuApiInfo === 'function') {
+    try { return String(b.getGpuApiInfo() || '').trim() } catch { /* ignore */ }
+  }
+  return ''
+}
+
+export function nativeGpuTierHint() {
+  const b = getNativeBridge()
+  if (b && typeof b.getGpuTierHint === 'function') {
+    try {
+      const t = String(b.getGpuTierHint() || '').trim()
+      if (t === 'low' || t === 'medium' || t === 'high' || t === 'ultra') return t
+    } catch { /* ignore */ }
+  }
+  return ''
+}
+
+export function nativeSetGameplayState(isLoading, isPlaying) {
+  const b = getNativeBridge()
+  if (!b || typeof b.setGameplayState !== 'function') return
+  try { b.setGameplayState(Boolean(isLoading), Boolean(isPlaying)) } catch { /* ignore */ }
+}
+
 export function nativeReportFrameNs(workNs) {
   const b = getNativeBridge()
   if (!b || typeof b.reportFrameNs !== 'function') return

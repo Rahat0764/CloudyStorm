@@ -123,20 +123,21 @@ export async function createSkySystem({ scene, renderer, camera, quality, isSoft
     const toFrag = worldPos.sub(cameraPosition)
     const dist = length(toFrag)
     const viewDir = toFrag.div(max(dist, float(0.001)))
-    // Thicker warm mist pooled in low valleys, rivers & coastal basins (< 360m)
+    // Crisp near-field clarity (< 280m) + gentle warm mist pooled in distant valleys
+    const effDist = max(float(0.0), dist.sub(260.0))
     const avgAlt = max(float(0.0), worldPos.y.mul(0.65).add(cameraPosition.y.mul(0.35)))
-    const valleyDensity = exp(avgAlt.mul(-0.0014)).mul(0.85).add(0.32)
-    const opticalDepth = dist.mul(uHazeDensity).mul(valleyDensity)
-    const haze = clamp(float(1.0).sub(exp(opticalDepth.negate())), 0.0, 0.94)
+    const valleyDensity = exp(avgAlt.mul(-0.0016)).mul(0.72).add(0.28)
+    const opticalDepth = effDist.mul(uHazeDensity).mul(valleyDensity)
+    const haze = clamp(float(1.0).sub(exp(opticalDepth.negate())), 0.0, 0.82)
 
     const lightDir = normalize(mix(uSunDir, uMoonDir, uNight))
     const mu = max(dot(viewDir, lightDir), 0.0)
-    const mieBroad = pow(mu, 3.2).mul(0.56)
-    const mieCore = pow(mu, 14.0).mul(0.62)
-    const sunAmount = clamp(mieBroad.add(mieCore), 0.0, 0.94).mul(float(1.0).sub(uNight.mul(0.75)))
+    const mieBroad = pow(mu, 3.6).mul(0.52)
+    const mieCore = pow(mu, 16.0).mul(0.60)
+    const sunAmount = clamp(mieBroad.add(mieCore), 0.0, 0.92).mul(float(1.0).sub(uNight.mul(0.75)))
     // Horizon golden band warmth
-    const horizonWarm = smoothstep(0.38, -0.05, abs(viewDir.y)).mul(uTwilight.mul(0.35))
-    const scatterTint = mix(uFogColor, uSunScatterColor, clamp(sunAmount.add(horizonWarm), 0.0, 0.95))
+    const horizonWarm = smoothstep(0.34, -0.04, abs(viewDir.y)).mul(uTwilight.mul(0.30))
+    const scatterTint = mix(uFogColor, uSunScatterColor, clamp(sunAmount.add(horizonWarm), 0.0, 0.92))
     return mix(col, scatterTint, haze)
   }
 
@@ -298,7 +299,9 @@ export async function createSkySystem({ scene, renderer, camera, quality, isSoft
   // Two altitude decks wrapped seamlessly around cameraPosition:
   // 1) Low canyon / coastal fly-through cloud banks (145m – 560m) you actually fly right through!
   // 2) Upper volumetric cumulus deck (1050m – 1850m) for grand sky depth.
-  const cloudCount = isSoftware ? 56 : (quality.settings.clouds === 'low' ? 140 : quality.settings.clouds === 'medium' ? 230 : 320)
+  const cloudBase = isSoftware ? 56 : (quality.settings.clouds === 'low' ? 140 : quality.settings.clouds === 'medium' ? 230 : 320)
+  // Alpha-blended cloud billboards are pure overdraw; phones get ~60% of the count.
+  const cloudCount = quality.isMobile && !isSoftware ? Math.round(cloudBase * 0.6) : cloudBase
   const billowGeo = new THREE.PlaneGeometry(1, 1, 1, 1)
   const cloudPosAttr = new Float32Array(cloudCount * 4) // homeX, homeY, homeZ, radius
   const cloudMetaAttr = new Float32Array(cloudCount * 4) // atlasOffX, atlasOffY, aspectX, rotOffset
@@ -577,24 +580,26 @@ export async function createSkySystem({ scene, renderer, camera, quality, isSoft
       dirLight.intensity = (0.62 + 2.05 * dayFactor + 1.05 * goldenHour) * (1 - overcast * 0.50) + lightningVal * 2.2
     }
 
-    // Rayleigh anti-solar atmosphere color + warm golden Mie scatter density
+    // Rich deep azure Rayleigh anti-solar atmosphere color + warm golden Mie scatter density
+    const sunElevT = THREE.MathUtils.smoothstep(sunY, 0.02, 0.42)
     dayFogTmp.setRGB(
-      THREE.MathUtils.lerp(0.56, 0.44, THREE.MathUtils.smoothstep(sunY, 0.02, 0.40)),
-      THREE.MathUtils.lerp(0.50, 0.66, THREE.MathUtils.smoothstep(sunY, 0.02, 0.40)),
-      THREE.MathUtils.lerp(0.58, 0.86, THREE.MathUtils.smoothstep(sunY, 0.02, 0.40)),
+      THREE.MathUtils.lerp(0.42, 0.30, sunElevT),
+      THREE.MathUtils.lerp(0.48, 0.56, sunElevT),
+      THREE.MathUtils.lerp(0.70, 0.88, sunElevT),
     )
     fog.color.copy(dayFogTmp).lerp(nightFogColor, nightFactor).lerp(stormFogColor, overcast * 0.68)
     uFogColor.value.copy(fog.color)
 
     const altClear = Math.exp(-Math.max(0, camera.position.y) / 5500)
-    const hazeBase = 0.000054 + goldenHour * 0.000034 + overcast * 0.000045 + rain * 0.000050
-    uHazeDensity.value = hazeBase * (0.38 + 0.62 * altClear)
-    fog.density = uHazeDensity.value * 0.62
+    // Crisp, vivid air: distant mountains & jungle keep true color instead of pale grey washout!
+    const hazeBase = 0.000025 + goldenHour * 0.000014 + overcast * 0.000042 + rain * 0.000048
+    uHazeDensity.value = hazeBase * (0.35 + 0.65 * altClear)
+    fog.density = uHazeDensity.value * 0.58
 
-    hemiLight.color.copy(fog.color).offsetHSL(0, 0.06, 0.08)
-    hemiLight.groundColor.setRGB(0.16, 0.17, 0.11).lerp(new THREE.Color(0.03, 0.05, 0.08), nightFactor)
-    hemiLight.intensity = THREE.MathUtils.lerp(0.45, 0.24, nightFactor) + overcast * 0.14
-    scene.environmentIntensity = THREE.MathUtils.lerp(0.58, 0.22, nightFactor)
+    hemiLight.color.copy(fog.color).offsetHSL(0, 0.08, 0.08)
+    hemiLight.groundColor.setRGB(0.15, 0.18, 0.11).lerp(new THREE.Color(0.03, 0.05, 0.08), nightFactor)
+    hemiLight.intensity = THREE.MathUtils.lerp(0.48, 0.24, nightFactor) + overcast * 0.14
+    scene.environmentIntensity = THREE.MathUtils.lerp(0.64, 0.24, nightFactor)
 
     // Update GPU camera basis uniforms for zero-CPU volumetric cloud billboards!
     camera.updateMatrixWorld()

@@ -199,7 +199,7 @@ function buildGolpataClump() {
     const fp = f.attributes.position
     const aoArr = new Float32Array(fp.count * 2)
     for (let v = 0; v < fp.count; v++) {
-      const s = fp.getY(v) / fLen
+      const s = Math.max(0, Math.min(1, fp.getY(v) / fLen))
       const x = fp.getX(v)
       const env = Math.sin(Math.pow(s, 0.65) * Math.PI)
       fp.setX(v, x * (0.14 + 0.96 * env))
@@ -245,7 +245,7 @@ function buildPalmSpecies({ betel = false }) {
     const fp = f.attributes.position
     const aoArr = new Float32Array(fp.count * 2)
     for (let v = 0; v < fp.count; v++) {
-      const s = fp.getY(v) / fLen
+      const s = Math.max(0, Math.min(1, fp.getY(v) / fLen))
       const x = fp.getX(v)
       const env = Math.sin(Math.pow(s, 0.7) * Math.PI)
       fp.setX(v, x * (0.15 + 0.95 * env))
@@ -433,41 +433,50 @@ export async function createJungle({ scene, quality, sky, isSoftware = false }) 
     boulderGeo.computeVertexNormals()
   }
 
-  const vegScale = isSoftware ? 0.14 : Math.max(0.55, quality.settings.vegetation)
-  const castTreeShadows = !isSoftware && quality.tier !== 'low'
-  const maxBanyan = Math.round(1350 * vegScale)
-  const maxMangrove = Math.round(3200 * vegScale)
-  const maxMango = Math.round(2600 * vegScale)
-  const maxPalm = Math.round(1350 * vegScale)
-  const maxGolpata = Math.round(1450 * vegScale)
-  const maxBush = Math.round(3000 * vegScale)
-  const maxBoulder = Math.round(850 * vegScale)
-  const maxFar = Math.round((isSoftware ? 3200 : 10500) * vegScale)
+  const allocScale = isSoftware ? 0.14 : (quality.isMobile ? 1.15 : 1.45)
+  const liveVegScale = () => (isSoftware ? 0.14 : Math.max(0.48, quality.settings.vegetation))
+  const wantCanopyShadow = () => !isSoftware && (!quality.isMobile ? quality.tier !== 'low' : (quality.tier === 'high' || quality.tier === 'ultra'))
+  const wantTrunkShadow = () => !isSoftware && !quality.isMobile && quality.tier !== 'low'
 
-  function makePair(proto, woodM, leafM, maxN, castShadow = true) {
+  const maxBanyan = Math.round(1350 * allocScale)
+  const maxMangrove = Math.round(3200 * allocScale)
+  const maxMango = Math.round(2600 * allocScale)
+  const maxPalm = Math.round(1350 * allocScale)
+  const maxGolpata = Math.round(1450 * allocScale)
+  const maxBush = Math.round(3000 * allocScale)
+  const maxBoulder = Math.round(850 * allocScale)
+  const maxFar = Math.round((isSoftware ? 3200 : (quality.isMobile ? 8500 : 10500)) * allocScale)
+
+  function makePair(proto, woodM, leafM, baseCount) {
+    const maxN = Math.round(baseCount * allocScale)
     const w = new THREE.InstancedMesh(proto.woodGeo, woodM, maxN)
     const l = new THREE.InstancedMesh(proto.leafGeo || proto.frondGeo, leafM, maxN)
-    w.castShadow = l.castShadow = castShadow
+    w.castShadow = wantTrunkShadow()
+    l.castShadow = wantCanopyShadow()
     w.receiveShadow = l.receiveShadow = true
     w.frustumCulled = l.frustumCulled = false
     w.count = l.count = 0
     const c = new THREE.Color(1, 1, 1)
     for (let i = 0; i < maxN; i++) l.setColorAt(i, c)
     group.add(w, l)
-    return { w, l, maxN, i: 0 }
+    return {
+      w, l, baseCount,
+      get maxN() { return Math.min(maxN, Math.round(baseCount * liveVegScale())) },
+      i: 0,
+    }
   }
 
-  const banyanPool = makePair(banyanProto, barkMat, canopyMat, maxBanyan, castTreeShadows)
-  const mangrovePool = makePair(mangroveProto, barkMat, canopyMat, maxMangrove, castTreeShadows)
-  const mangoPool = makePair(mangoProto, barkMat, canopyMat, maxMango, castTreeShadows)
-  const palmPool = makePair(coconutProto, palmBarkMat, palmFrondMat, maxPalm, castTreeShadows)
+  const banyanPool = makePair(banyanProto, barkMat, canopyMat, 1350)
+  const mangrovePool = makePair(mangroveProto, barkMat, canopyMat, 3200)
+  const mangoPool = makePair(mangoProto, barkMat, canopyMat, 2600)
+  const palmPool = makePair(coconutProto, palmBarkMat, palmFrondMat, 1350)
 
   const golpataInst = new THREE.InstancedMesh(golpataGeo, palmFrondMat, maxGolpata)
-  golpataInst.castShadow = castTreeShadows; golpataInst.receiveShadow = true; golpataInst.frustumCulled = false; golpataInst.count = 0
+  golpataInst.castShadow = wantTrunkShadow(); golpataInst.receiveShadow = true; golpataInst.frustumCulled = false; golpataInst.count = 0
   const bushInst = new THREE.InstancedMesh(bushGeo, canopyMat, maxBush)
   bushInst.castShadow = false; bushInst.receiveShadow = true; bushInst.frustumCulled = false; bushInst.count = 0
   const boulderInst = new THREE.InstancedMesh(boulderGeo, rockMat, maxBoulder)
-  boulderInst.castShadow = castTreeShadows; boulderInst.receiveShadow = true; boulderInst.frustumCulled = false; boulderInst.count = 0
+  boulderInst.castShadow = wantTrunkShadow(); boulderInst.receiveShadow = true; boulderInst.frustumCulled = false; boulderInst.count = 0
   const farInst = new THREE.InstancedMesh(farGeo, farCanopyMat, maxFar)
   farInst.castShadow = false; farInst.receiveShadow = true; farInst.frustumCulled = false; farInst.count = 0
   const white = new THREE.Color(1, 1, 1)
@@ -475,9 +484,10 @@ export async function createJungle({ scene, quality, sky, isSoftware = false }) 
   for (let i = 0; i < maxBush; i++) bushInst.setColorAt(i, white)
   for (let i = 0; i < maxFar; i++) farInst.setColorAt(i, white)
   group.add(golpataInst, bushInst, boulderInst, farInst)
+  void maxBanyan; void maxMangrove; void maxMango; void maxPalm
 
   // Real CC0 Poly Haven 3D scanned tropical undergrowth plants (hero near-camera ring)
-  const maxScannedPlants = isSoftware ? 10 : (vegScale < 0.6 ? 28 : Math.min(96, Math.round(80 * vegScale)))
+  const maxScannedPlants = isSoftware ? 10 : Math.min(96, Math.round(80 * allocScale))
   let fernInst = null, calatheaInst = null
   const gltfLoader = new GLTFLoader()
   async function loadScannedPlant(file) {
@@ -534,7 +544,7 @@ export async function createJungle({ scene, quality, sky, isSoftware = false }) 
   }
 
   function currentNearRadius() {
-    return Math.round(960 * Math.min(1.18, Math.max(0.72, Math.sqrt(vegScale))))
+    return Math.round(960 * Math.min(1.18, Math.max(0.70, Math.sqrt(liveVegScale()))))
   }
 
   function rebuildNearForest(cx, cz) {
@@ -726,8 +736,9 @@ export async function createJungle({ scene, quality, sky, isSoftware = false }) 
     const maxD2 = 6600 * 6600
     const ix0 = Math.floor(cx / cell), iz0 = Math.floor(cz / cell)
 
+    const liveFarCap = Math.min(maxFar, Math.round((isSoftware ? 3200 : (quality.isMobile ? 8500 : 10500)) * liveVegScale()))
     for (let k = 0; k < FAR_OFFSETS.length; k++) {
-      if (fi >= maxFar) break
+      if (fi >= liveFarCap) break
       const off = FAR_OFFSETS[k]
       const d2 = off[2] * cell2
       if (d2 < minD2) continue
@@ -760,6 +771,21 @@ export async function createJungle({ scene, quality, sky, isSoftware = false }) 
     farInst.instanceMatrix.needsUpdate = true
     if (farInst.instanceColor) farInst.instanceColor.needsUpdate = true
   }
+
+  quality.onChange(() => {
+    const cShad = wantCanopyShadow()
+    const tShad = wantTrunkShadow()
+    for (const p of [banyanPool, mangrovePool, mangoPool, palmPool]) {
+      p.l.castShadow = cShad
+      p.w.castShadow = tShad
+    }
+    golpataInst.castShadow = tShad
+    boulderInst.castShadow = tShad
+    const nx = lastNearX < 1e8 ? lastNearX : 2600
+    const nz = lastNearZ < 1e8 ? lastNearZ : -3600
+    rebuildNearForest(nx, nz)
+    rebuildFarJungleCarpet(nx, nz)
+  })
 
   function update(time, cameraPos, weather) {
     uTime.value = time
