@@ -32,8 +32,17 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
-      - name: Setup Gradle
+      - name: Setup Gradle 8.8
         uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.8'
+
+      - name: Accept Android SDK licenses
+        run: |
+          SDK_MGR="${ANDROID_HOME:-$ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
+          if [ -x "$SDK_MGR" ]; then
+            yes | "$SDK_MGR" --licenses >/dev/null || true
+          fi
 
       - name: Generate signing keystore & build signed Release APK
         run: |
@@ -46,7 +55,23 @@ jobs:
           gradle -p android assembleRelease --no-daemon
           cp android/app/build/outputs/apk/release/app-release.apk CloudyStorm-BengalDelta-Offline.apk
 
-      - name: Upload Offline APK Artifact
+      - name: Upload Offline APK to GitHub Release v2.0.0
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if [[ "$TAG" != v* ]]; then
+            TAG="v2.0.0"
+          fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" CloudyStorm-BengalDelta-Offline.apk --clobber
+          else
+            gh release create "$TAG" CloudyStorm-BengalDelta-Offline.apk \
+              --title "CloudyStorm $TAG — Full Offline Android Game APK" \
+              --notes "100% Full Offline Android Game APK (86 MB) with Android GameMode, ADPF Big/Prime CPU hinting, and 120Hz GPU unlock."
+          fi
+
+      - name: Upload Offline APK Workflow Artifact
         uses: actions/upload-artifact@v4
         with:
           name: CloudyStorm-BengalDelta-Offline-APK
