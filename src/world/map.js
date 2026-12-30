@@ -31,6 +31,7 @@ const GRAD = new Float32Array(512 * 2)
 })()
 
 const fade = t => t * t * t * (t * (t * 6 - 15) + 10)
+const fadeD = t => 30 * t * t * (t * (t - 2) + 1)
 export function noise(x, y) {
   const xi = Math.floor(x), yi = Math.floor(y)
   const xf = x - xi, yf = y - yi
@@ -44,6 +45,47 @@ export function noise(x, y) {
   const n01 = g(X, Y + 1, xf, yf - 1), n11 = g(X + 1, Y + 1, xf - 1, yf - 1)
   const nx0 = n00 + u * (n10 - n00), nx1 = n01 + u * (n11 - n01)
   return (nx0 + v * (nx1 - nx0)) * 1.414 // ~[-1,1]
+}
+// Analytical value + gradient [val, dndx, dndy] for Swiss / Hydraulic Erosion mountain synthesis!
+export function noiseD(x, y) {
+  const xi = Math.floor(x), yi = Math.floor(y)
+  const xf = x - xi, yf = y - yi
+  const X = xi & 255, Y = yi & 255
+  const h00 = PERM[X + PERM[Y]] * 2, h10 = PERM[X + 1 + PERM[Y]] * 2
+  const h01 = PERM[X + PERM[Y + 1]] * 2, h11 = PERM[X + 1 + PERM[Y + 1]] * 2
+  const g00x = GRAD[h00], g00y = GRAD[h00 + 1]
+  const g10x = GRAD[h10], g10y = GRAD[h10 + 1]
+  const g01x = GRAD[h01], g01y = GRAD[h01 + 1]
+  const g11x = GRAD[h11], g11y = GRAD[h11 + 1]
+  const v00 = g00x * xf + g00y * yf
+  const v10 = g10x * (xf - 1) + g10y * yf
+  const v01 = g01x * xf + g01y * (yf - 1)
+  const v11 = g11x * (xf - 1) + g11y * (yf - 1)
+  const u = fade(xf), v = fade(yf), du = fadeD(xf), dv = fadeD(yf)
+  const k0 = v10 - v00, k1 = v01 - v00, k2 = v00 - v10 - v01 + v11
+  const val = (v00 + u * k0 + v * k1 + u * v * k2) * 1.414
+  const gx = (g00x + u * (g10x - g00x) + v * (g01x - g00x) + u * v * (g00x - g10x - g01x + g11x) + du * (k0 + v * k2)) * 1.414
+  const gy = (g00y + u * (g10y - g00y) + v * (g01y - g00y) + u * v * (g00y - g10y - g01y + g11y) + dv * (k1 + u * k2)) * 1.414
+  return [val, gx, gy]
+}
+// Hydraulic / Gradient-Eroded Mountain Noise (1/6 Erosion Noise):
+// Accumulates analytical slope gradients across octaves to carve branching river gullies,
+// talus aprons, wide glaciated/fluvial valleys, and crisp eroded ridgelines!
+export function erodedMountain(x, y, oct = 5) {
+  let a = 1, f = 1, sum = 0, norm = 0, dx = 0, dy = 0
+  for (let i = 0; i < oct; i++) {
+    const [n, gx, gy] = noiseD(x * f + dx * 0.14 + i * 23.7, y * f + dy * 0.14 - i * 13.1)
+    const ridge = 1 - Math.abs(n)
+    const sgn = n >= 0 ? -1 : 1
+    dx += a * gx * sgn * 0.72
+    dy += a * gy * sgn * 0.72
+    const erosionDamp = 1 / (1 + 1.35 * (dx * dx + dy * dy))
+    sum += a * ridge * ridge * erosionDamp
+    norm += a * 0.62
+    a *= 0.52
+    f *= 2.08
+  }
+  return Math.min(1.25, sum / Math.max(norm, 1e-4))
 }
 export function fbm(x, y, oct = 5, lac = 2.03, gain = 0.5) {
   let a = 1, f = 1, s = 0, n = 0
@@ -164,21 +206,27 @@ export function height(x, z) {
   // Tea garden tillas (rolling hillocks).
   h += R.tea * (25 + 55 * Math.pow(Math.max(0, fbm(x / 900, z / 900, 4) * 0.5 + 0.55), 2.2))
 
-  // Chittagong Hill Tracts: N-S oriented forested ridges with naturally rounded crests.
+  // Chittagong Hill Tracts: Hydraulic gradient-eroded mountain ridges, canyons & coastal headlands!
   if (R.hills > 0.001) {
-    const rg = ridged(x / 1500, z / 4200, 5)
-    const rgRounded = Math.sin(Math.min(1, rg) * Math.PI * 0.5)
-    const detail = fbm(x / 420, z / 420, 4)
-    let hh = 56 + 690 * Math.pow(rgRounded, 1.85) + 54 * detail
-    hh *= smooth(6200, 12000, x) * 0.7 + 0.3
+    const baseRidge = ridged(x / 1500, z / 4200, 4)
+    const eroded = erodedMountain(x / 1650, z / 2900, 5)
+    const gully = erodedMountain(x / 520 + 7.3, z / 520 - 4.1, 3)
+    let hh = 42 + 690 * (0.44 * Math.pow(baseRidge, 1.65) + 0.56 * Math.pow(eroded, 1.38)) + 48 * (gully - 0.35)
+    hh *= smooth(6200, 12000, x) * 0.72 + 0.28
+    // Natural coastal headland slope down to Cox's Bazar beach (eliminates vertical polygon wall!)
+    const coastTaper = smooth(60, 1750, cz - z)
+    hh = mix(14 + 38 * eroded, hh, coastTaper)
     h = mix(h, hh, R.hills)
   }
   // Kaptai lake: drown the valleys so hill tops become islands.
   if (R.kaptai > 0.001) h = mix(h, h * 0.45 - 140, R.kaptai)
 
-  // Himalayan foothills beyond the north edge (and east edge for continuity).
+  // Himalayan foothills beyond the north edge (and east edge for continuity) with hydraulic erosion!
   const mtn = Math.max(R.north, smooth(17000, 21000, x))
-  if (mtn > 0.001) h = mix(h, 200 + 2600 * Math.pow(ridged(x / 3800, z / 3800, 6), 1.5), mtn)
+  if (mtn > 0.001) {
+    const himEroded = erodedMountain(x / 3600, z / 3600, 6)
+    h = mix(h, 190 + 2650 * Math.pow(himEroded, 1.42), mtn)
+  }
 
   // Haor wetlands: shallow seasonal lakes.
   if (R.haor > 0.001) {

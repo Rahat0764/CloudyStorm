@@ -2,10 +2,10 @@
 // rate smooth by adjusting render resolution scale during active flight only
 // (never during asset decode / shader warmup spikes!).
 export const TIERS = {
-  low: { name: 'Low', maxDpr: 1.5, minScale: 0.76, msaa: 0, shadowMapSize: 1024, cascades: 1, shadowFar: 850, vegetation: 0.52, viewDistance: 14000, terrainDetail: 0.78, bloom: false, ao: false, aa: 'fxaa', water: 'low', clouds: 'low', fauna: 0.5 },
-  medium: { name: 'Medium', maxDpr: 1.85, minScale: 0.82, msaa: 2, shadowMapSize: 2048, cascades: 1, shadowFar: 1500, vegetation: 0.85, viewDistance: 18000, terrainDetail: 0.96, bloom: true, ao: false, aa: 'fxaa', water: 'medium', clouds: 'medium', fauna: 0.8 },
-  high: { name: 'High', maxDpr: 2.0, minScale: 0.86, msaa: 4, shadowMapSize: 2048, cascades: 3, shadowFar: 2800, vegetation: 1.15, viewDistance: 26000, terrainDetail: 1.05, bloom: true, ao: true, aa: 'fxaa', water: 'high', clouds: 'high', fauna: 1.05 },
-  ultra: { name: 'Ultra', maxDpr: 2.25, minScale: 0.90, msaa: 4, shadowMapSize: 4096, cascades: 4, shadowFar: 4200, vegetation: 1.55, viewDistance: 34000, terrainDetail: 1.25, bloom: true, ao: true, aa: 'traa', water: 'high', clouds: 'high', fauna: 1.35 },
+  low: { name: 'Low', maxDpr: 1.45, minScale: 0.74, msaa: 0, shadowMapSize: 1024, cascades: 1, shadowFar: 850, vegetation: 0.52, viewDistance: 14000, terrainDetail: 0.78, bloom: false, ao: false, aa: 'fxaa', water: 'low', clouds: 'low', fauna: 0.5 },
+  medium: { name: 'Medium', maxDpr: 1.75, minScale: 0.80, msaa: 0, shadowMapSize: 1536, cascades: 1, shadowFar: 1500, vegetation: 0.85, viewDistance: 18000, terrainDetail: 0.96, bloom: true, ao: false, aa: 'fxaa', water: 'medium', clouds: 'medium', fauna: 0.8 },
+  high: { name: 'High', maxDpr: 2.0, minScale: 0.85, msaa: 2, shadowMapSize: 2048, cascades: 2, shadowFar: 2600, vegetation: 1.12, viewDistance: 26000, terrainDetail: 1.05, bloom: true, ao: true, aa: 'fxaa', water: 'high', clouds: 'high', fauna: 1.05 },
+  ultra: { name: 'Ultra', maxDpr: 2.25, minScale: 0.88, msaa: 2, shadowMapSize: 4096, cascades: 3, shadowFar: 4000, vegetation: 1.45, viewDistance: 34000, terrainDetail: 1.25, bloom: true, ao: true, aa: 'traa', water: 'high', clouds: 'high', fauna: 1.35 },
 }
 export const TIER_ORDER = ['low', 'medium', 'high', 'ultra']
 

@@ -504,6 +504,140 @@ export function createStructures({ scene }) {
     group.add(b)
   }
 
+  // ---------------- Monumental Meghna / Padma Golden Suspension Bridge ----------------
+  {
+    const bz = 4950
+    const cx = riverX(bz)
+    const halfW = riverHalfWidth(bz)
+    const totalLen = halfW * 2 + 420
+    const mainSpan = Math.min(980, halfW * 1.28)
+    const sideSpan = (totalLen - mainSpan) * 0.5
+    const deckY = 48.0    // 48 m navigation/barnstorming clearance above river waves!
+    const towerTopY = 156.0
+    const deckW = 24.0
+    const cabZ = 10.6
+
+    const bridgeGroup = new THREE.Group()
+    bridgeGroup.name = 'meghnaSuspensionBridge'
+    group.add(bridgeGroup)
+
+    const pylonMat = new THREE.MeshStandardMaterial({ color: 0xc9623b, roughness: 0.42, metalness: 0.46 })
+    const pierMat = new THREE.MeshStandardMaterial({ color: 0xb9b4aa, roughness: 0.82, metalness: 0.06 })
+    const trussMat = new THREE.MeshStandardMaterial({ color: 0x38424d, roughness: 0.48, metalness: 0.72 })
+    const cableMat = new THREE.MeshStandardMaterial({ color: 0xd8c39e, roughness: 0.34, metalness: 0.82 })
+    const roadMat = new THREE.MeshStandardMaterial({ color: 0x262a31, roughness: 0.62, metalness: 0.10 })
+
+    // Highway box-girder steel deck + asphalt roadway + approach embankments
+    const deckBeam = new THREE.Mesh(new THREE.BoxGeometry(totalLen, 3.6, deckW + 2.4), trussMat)
+    deckBeam.position.set(cx, deckY - 1.9, bz)
+    deckBeam.castShadow = deckBeam.receiveShadow = true
+    bridgeGroup.add(deckBeam)
+
+    const roadDeck = new THREE.Mesh(new THREE.BoxGeometry(totalLen, 0.55, deckW - 1.6), roadMat)
+    roadDeck.position.set(cx, deckY + 0.15, bz)
+    roadDeck.receiveShadow = true
+    bridgeGroup.add(roadDeck)
+
+    // Approach viaduct piers on both banks
+    for (const side of [-1, 1]) {
+      for (let p = 1; p <= 3; p++) {
+        const px = cx + side * (mainSpan * 0.5 + (sideSpan * p) / 3.4)
+        const gy = Math.min(deckY - 4, height(px, bz) - 2)
+        const ph = Math.max(8, deckY - 2 - gy)
+        const pier = new THREE.Mesh(new THREE.BoxGeometry(7.5, ph, 18), pierMat)
+        pier.position.set(px, gy + ph * 0.5, bz)
+        pier.castShadow = pier.receiveShadow = true
+        bridgeGroup.add(pier)
+      }
+    }
+
+    // Twin 156m Golden-Gate / Padma style H-Pylons with deep river caissons & red aviation beacons
+    for (const side of [-1, 1]) {
+      const tx = cx + side * (mainSpan * 0.5)
+      const caisson = new THREE.Mesh(new THREE.BoxGeometry(22, 34, 34), pierMat)
+      caisson.position.set(tx, -8, bz)
+      caisson.receiveShadow = true
+      bridgeGroup.add(caisson)
+
+      for (const sz of [-1, 1]) {
+        const leg = new THREE.Mesh(new THREE.BoxGeometry(6.8, towerTopY - 6, 6.4), pylonMat)
+        leg.position.set(tx, (towerTopY + 6) * 0.5, bz + sz * cabZ)
+        leg.castShadow = leg.receiveShadow = true
+        bridgeGroup.add(leg)
+      }
+      for (const by of [deckY - 5, 86, 122, towerTopY - 7]) {
+        const brace = new THREE.Mesh(new THREE.BoxGeometry(5.6, 5.2, cabZ * 2 + 5), pylonMat)
+        brace.position.set(tx, by, bz)
+        brace.castShadow = true
+        bridgeGroup.add(brace)
+      }
+      const warn = new THREE.Mesh(new THREE.SphereGeometry(1.15, 8, 8), new THREE.MeshBasicMaterial({ color: 0xff3820 }))
+      warn.position.set(tx, towerTopY + 2.2, bz)
+      bridgeGroup.add(warn)
+    }
+
+    // Sweeping parabolic main suspension cables + vertical suspender hangers
+    const cableSagY = deckY + 7.5
+    const hangerPositions = []
+    for (const sz of [-1, 1]) {
+      const pts = []
+      const N = 44
+      const xStart = cx - totalLen * 0.5
+      const xLeftT = cx - mainSpan * 0.5
+      const xRightT = cx + mainSpan * 0.5
+      const xEnd = cx + totalLen * 0.5
+      for (let i = 0; i <= N; i++) {
+        const x = xStart + (i / N) * totalLen
+        let cy
+        if (x < xLeftT) {
+          const u = (x - xStart) / Math.max(1, xLeftT - xStart)
+          cy = deckY + 3.0 + (towerTopY - (deckY + 3.0)) * (u * u * 0.65 + u * 0.35)
+        } else if (x <= xRightT) {
+          const u = ((x - cx) / (mainSpan * 0.5)) // -1..1
+          cy = cableSagY + (towerTopY - cableSagY) * (u * u)
+        } else {
+          const u = 1 - (x - xRightT) / Math.max(1, xEnd - xRightT)
+          cy = deckY + 3.0 + (towerTopY - (deckY + 3.0)) * (u * u * 0.65 + u * 0.35)
+        }
+        pts.push(new THREE.Vector3(x, cy, bz + sz * cabZ))
+        if (i > 1 && i < N - 1) hangerPositions.push({ x, topY: cy, z: bz + sz * cabZ })
+      }
+      const curve = new THREE.CatmullRomCurve3(pts)
+      const mainCable = new THREE.Mesh(new THREE.TubeGeometry(curve, 56, 0.82, 8, false), cableMat)
+      mainCable.castShadow = true
+      bridgeGroup.add(mainCable)
+    }
+
+    const hangerGeo = new THREE.CylinderGeometry(0.18, 0.18, 1, 5)
+    const hangerInst = new THREE.InstancedMesh(hangerGeo, cableMat, hangerPositions.length)
+    hangerPositions.forEach((hp, idx) => {
+      const hLen = Math.max(1, hp.topY - deckY)
+      dummy.position.set(hp.x, deckY + hLen * 0.5, hp.z)
+      dummy.rotation.set(0, 0, 0)
+      dummy.scale.set(1, hLen, 1)
+      dummy.updateMatrix()
+      hangerInst.setMatrixAt(idx, dummy.matrix)
+    })
+    hangerInst.instanceMatrix.needsUpdate = true
+    bridgeGroup.add(hangerInst)
+
+    // Warm golden bridge deck highway lamps
+    const lampCount = 38
+    const lampInst = new THREE.InstancedMesh(edgeGeo, new THREE.MeshBasicMaterial({ color: 0xffd584 }), lampCount * 2)
+    for (let i = 0; i < lampCount; i++) {
+      const lx = cx - totalLen * 0.48 + (i / (lampCount - 1)) * totalLen * 0.96
+      for (let s = 0; s < 2; s++) {
+        dummy.position.set(lx, deckY + 4.2, bz + (s ? 1 : -1) * (deckW * 0.46))
+        dummy.scale.setScalar(1.8)
+        dummy.updateMatrix()
+        lampInst.setMatrixAt(i * 2 + s, dummy.matrix)
+      }
+    }
+    dummy.scale.setScalar(1)
+    lampInst.instanceMatrix.needsUpdate = true
+    bridgeGroup.add(lampInst)
+  }
+
   // ---------------- Bengal Grand Tour Ring Route ----------------
   const gateCoords = [
     [2600, 95, -5600],
@@ -511,7 +645,7 @@ export function createStructures({ scene }) {
     [-1600, 110, -3200],
     [-5800, 125, 2800],
     [-8800, 95, 5800],
-    [-3200, 85, 9600],
+    [riverX(4950), 92, 4950],
     [4600, 95, 8900],
     [9400, 135, 7200],
     [11400, 340, 1200],

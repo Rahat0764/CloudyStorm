@@ -40,7 +40,7 @@ export async function createTerrain({ scene, quality, sky, onProgress }) {
   ])
 
   const uTime = uniform(0)
-  const material = new THREE.MeshStandardNodeMaterial()
+  const material = new THREE.MeshStandardNodeMaterial({ fog: false })
   const sA = attribute('splatA', 'vec4')
   const sB = attribute('splatB', 'vec4')
 
@@ -51,7 +51,17 @@ export async function createTerrain({ scene, quality, sky, onProgress }) {
     const far = smoothstep(75.0, 1600.0, dist)
     const uvA = wp.div(6.2)
     const uvB = wp.div(41.0).add(vec2(0.37, 0.11))
-    const sample = (tex, layer) => mix(texture(tex, uvA).depth(int(layer)), texture(tex, uvB).depth(int(layer)), far.mul(0.56).add(0.22))
+    // Side-planar cliff UV prevents vertical UV stretching on steep mountain & coastal cliffs!
+    const cliffCoord = vec2(wp.x.add(wp.y.mul(0.73)), wy.mul(1.35))
+    const uvCliffA = cliffCoord.div(7.5)
+    const uvCliffB = cliffCoord.div(46.0).add(vec2(0.19, 0.43))
+    const blendFar = far.mul(0.56).add(0.22)
+    const sample = (tex, layer) => mix(texture(tex, uvA).depth(int(layer)), texture(tex, uvB).depth(int(layer)), blendFar)
+    const sampleCliff = (tex, layer) => mix(texture(tex, uvCliffA).depth(int(layer)), texture(tex, uvCliffB).depth(int(layer)), blendFar)
+
+    // Per-pixel slope detection forces steep faces (>30°) to bare eroded cliff rock PBR (2/6 PBR Materials!)
+    const ny = clamp(normalWorld.y, 0.0, 1.0)
+    const pixelCliff = smoothstep(0.86, 0.56, ny)
 
     const wSand = sA.x, wGrass = sA.y, wMud = sA.z, wRock = sA.w
     const wForest = sB.x, wPaddy = sB.y, wSnow = sB.z, wet = sB.w
@@ -63,20 +73,20 @@ export async function createTerrain({ scene, quality, sky, onProgress }) {
     // Natural alluvial soil / dirt veins in transition banks & foothills
     const dirtMask = smoothstep(0.58, 0.86, micro).mul(wGrass.add(wForest.mul(0.5))).mul(0.38)
 
-    const cSand = sample(diff, 0).rgb.mul(vec3(0.96, 0.92, 0.84))
+    const cSand = sample(diff, 0).rgb.mul(vec3(0.96, 0.91, 0.82))
     const cDirt = sample(diff, 6).rgb.mul(vec3(0.86, 0.76, 0.65))
-    const cGrassRaw = sample(diff, 1).rgb.mul(mix(vec3(0.46, 0.72, 0.32), vec3(0.76, 0.88, 0.48), macro))
+    const cGrassRaw = sample(diff, 1).rgb.mul(mix(vec3(0.44, 0.70, 0.30), vec3(0.74, 0.86, 0.46), macro))
     const cGrass = mix(cGrassRaw, cDirt, dirtMask)
-    const cMud = sample(diff, 2).rgb.mul(vec3(0.58, 0.54, 0.47))
+    const cMud = sample(diff, 2).rgb.mul(vec3(0.56, 0.52, 0.45))
 
-    // Geological strata & dark fracture contrast on Chittagong / Himalayan cliff faces
-    const strata = sin(wy.mul(0.52).add(macro.mul(6.0))).mul(0.16).add(0.86)
-    const cliffDetail = micro.mul(0.26).add(0.86)
-    const cRock = sample(diff, 3).rgb.mul(vec3(0.74, 0.76, 0.79)).mul(strata).mul(cliffDetail)
+    // Geological strata & dark erosion gully contrast on bare cliff faces
+    const strata = sin(wy.mul(0.48).add(macro.mul(5.5))).mul(0.17).add(0.85)
+    const cliffDetail = micro.mul(0.28).add(0.85)
+    const cRock = sampleCliff(diff, 3).rgb.mul(vec3(0.72, 0.70, 0.68)).mul(strata).mul(cliffDetail)
 
-    // Deep mossy rainforest humus + sun-dappled sub-canopy shadow (zero extra Perlin loops!)
+    // Deep mossy rainforest humus + sun-dappled sub-canopy shadow
     const canopyDapple = micro.mul(0.58).add(puddleNoise.mul(0.42))
-    const forestBase = sample(diff, 4).rgb.mul(mix(vec3(0.18, 0.34, 0.14), vec3(0.34, 0.54, 0.24), canopyDapple))
+    const forestBase = sample(diff, 4).rgb.mul(mix(vec3(0.17, 0.33, 0.13), vec3(0.33, 0.52, 0.23), canopyDapple))
     const farCanopyVelvet = mix(vec3(0.10, 0.24, 0.09), vec3(0.20, 0.38, 0.15), macro.mul(0.6).add(canopyDapple.mul(0.4)))
     const cForest = mix(forestBase, farCanopyVelvet, smoothstep(320.0, 1800.0, dist))
     const cSnow = sample(diff, 5).rgb.mul(1.04)
@@ -97,30 +107,32 @@ export async function createTerrain({ scene, quality, sky, onProgress }) {
 
     let col = cSand.mul(wSand).add(cGrass.mul(wGrass)).add(cMud.mul(wMud)).add(cRock.mul(wRock))
       .add(cForest.mul(wForest)).add(cPaddy.mul(wPaddy)).add(cSnow.mul(wSnow))
+    // Override steep per-pixel slopes with crisp tri-planar bare eroded cliff rock!
+    col = mix(col, cRock, pixelCliff)
 
-    // Slope & canopy-floor ambient occlusion for rich STRADA-like 3D terrain depth
-    const slopeSteep = float(1.0).sub(clamp(normalWorld.y, 0.0, 1.0))
-    const cavityAo = clamp(float(1.0).sub(slopeSteep.mul(0.46)).sub(wForest.mul(0.28)).mul(micro.mul(0.24).add(0.86)), 0.36, 1.06)
+    // Slope & canopy-floor ambient occlusion
+    const slopeSteep = float(1.0).sub(ny)
+    const cavityAo = clamp(float(1.0).sub(slopeSteep.mul(0.42)).sub(wForest.mul(0.26)).mul(micro.mul(0.24).add(0.86)), 0.36, 1.06)
     col = col.mul(cavityAo)
 
     // Wet shoreline & monsoon puddle darkening
     const puddle = smoothstep(0.64, 0.86, puddleNoise).mul(wet.mul(0.75).add(wMud.mul(0.45)))
     col = col.mul(float(1.0).sub(wet.mul(0.38)).sub(puddle.mul(0.18)))
 
-    // Subtle low-lying valley & mountain-base mist at distance (STRADA Lago di Sera atmospheric depth)
-    if (sky?.uFogColor) {
-      const valleyBand = smoothstep(110.0, 5.0, wy).mul(smoothstep(1200.0, 7200.0, dist)).mul(0.30)
-      col = mix(col, sky.uFogColor.mul(1.04), valleyBand)
+    // Directional Mie + Rayleigh Atmospheric Scattering & Golden Valley Haze (4/6!)
+    if (sky?.applyAerialPerspective) {
+      col = sky.applyAerialPerspective(col, positionWorld)
     }
     return col
   })
 
-  // Micro-modulated roughness: flooded paddy plots, tidal mud puddles & wet sand reflect real HDRI sky!
+  // Micro-modulated roughness: bare rock cliffs have crisp mineral specular, puddles & flooded paddies mirror the sky
   const roughness = Fn(() => {
     const wp = positionWorld.xz
     const dist = positionWorld.distance(cameraPosition)
     const far = smoothstep(80.0, 1600.0, dist)
     const wet = sB.w
+    const pixelCliff = smoothstep(0.86, 0.56, clamp(normalWorld.y, 0.0, 1.0))
     const puddleNoise = mx_fractal_noise_float(vec3(wp.div(19.0), 2.3), 2, 2.0, 0.5).mul(0.5).add(0.5)
     const puddle = smoothstep(0.64, 0.86, puddleNoise).mul(wet.mul(0.85).add(sA.z.mul(0.5)))
 
@@ -130,21 +142,30 @@ export async function createTerrain({ scene, quality, sky, onProgress }) {
     const inPlot = step(0.04, min(f.x, f.y)).mul(step(max(f.x, f.y), 0.96))
     const floodedPaddy = step(0.78, fract(h.mul(7.13))).mul(sB.y).mul(inPlot).mul(float(1.0).sub(far.mul(0.75)))
 
-    const baseR = sA.x.mul(0.86).add(sA.y.mul(0.84)).add(sA.z.mul(0.46)).add(sA.w.mul(0.62))
-      .add(sB.x.mul(0.88)).add(sB.y.mul(0.78)).add(sB.z.mul(0.42))
-    let r = mix(baseR, float(0.11), clamp(wet.mul(0.72).add(puddle), 0.0, 0.92))
+    const baseR = mix(
+      sA.x.mul(0.86).add(sA.y.mul(0.84)).add(sA.z.mul(0.46)).add(sA.w.mul(0.58))
+        .add(sB.x.mul(0.88)).add(sB.y.mul(0.78)).add(sB.z.mul(0.42)),
+      float(0.56),
+      pixelCliff,
+    )
+    let r = mix(baseR, float(0.11), clamp(wet.mul(0.72).add(puddle), 0.0, 0.92).mul(float(1.0).sub(pixelCliff)))
     r = mix(r, float(0.07), floodedPaddy.mul(0.88))
     return clamp(r, 0.06, 0.95)
   })
 
   const normal = Fn(() => {
     const wp = positionWorld.xz
+    const wy = positionWorld.y
     const dist = positionWorld.distance(cameraPosition)
-    const strength = float(1.0).sub(smoothstep(45.0, 1250.0, dist)).mul(1.38)
+    const strength = float(1.0).sub(smoothstep(55.0, 1600.0, dist)).mul(1.42)
     const uvA = wp.div(6.2)
+    const uvCliff = vec2(wp.x.add(wp.y.mul(0.73)), wy.mul(1.35)).div(7.5)
+    const pixelCliff = smoothstep(0.86, 0.56, clamp(normalWorld.y, 0.0, 1.0))
     const n = (layer) => texture(nor, uvA).depth(int(layer)).xyz.mul(2.0).sub(1.0)
-    const tn = n(0).mul(sA.x).add(n(1).mul(sA.y)).add(n(2).mul(sA.z)).add(n(3).mul(sA.w).mul(1.35))
+    const nRockCliff = texture(nor, uvCliff).depth(int(3)).xyz.mul(2.0).sub(1.0).mul(1.45)
+    const tnFlat = n(0).mul(sA.x).add(n(1).mul(sA.y)).add(n(2).mul(sA.z)).add(n(3).mul(sA.w).mul(1.35))
       .add(n(4).mul(sB.x)).add(n(1).mul(sB.y)).add(n(5).mul(sB.z))
+    const tn = mix(tnFlat, nRockCliff, pixelCliff)
     const gn = normalWorld
     const pert = normalize(vec3(gn.x.add(tn.x.mul(strength)), gn.y, gn.z.sub(tn.y.mul(strength))))
     return transformNormalToView(pert)

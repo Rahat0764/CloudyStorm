@@ -13,7 +13,7 @@ import { createRenderer } from './core/renderer.js'
 import {
   checkInstallStatus, installGameAssets, formatMB, formatSpeed, formatEta, TOTAL_ASSET_BYTES,
 } from './core/installer.js'
-import { height, AIRPORT } from './world/map.js'
+import { height, AIRPORT, riverX } from './world/map.js'
 import { createTerrain } from './world/terrain.js'
 import { createStructures } from './world/structures.js'
 import { createJungle } from './world/jungle.js'
@@ -30,12 +30,21 @@ import { createAudio } from './audio/audio.js'
 
 const $ = (id) => document.getElementById(id)
 
+const MEGHNA_START_Z = 3850
+const MEGHNA_BRIDGE_Z = 4950
 const SPAWNS = {
   airport: { name: 'Airport Runway 36', x: AIRPORT.runway.x, y: AIRPORT.elev + 1.26, z: AIRPORT.runway.z + 1120, h: 0, spd: 0 },
-  sundarbans: { name: 'Sundarbans Mangrove Forest', x: -8200, y: 85, z: 5400, h: -0.35, spd: 68 },
-  coxs: { name: "Cox's Bazar & Bay of Bengal", x: 7600, y: 75, z: 8650, h: 1.42, spd: 74 },
-  hills: { name: 'Chittagong Hill Tracts & Kaptai', x: 11200, y: 310, z: -2600, h: -0.25, spd: 82 },
-  meghna: { name: 'Meghna River Estuary', x: -1350, y: 65, z: 4200, h: 3.05, spd: 66 },
+  sundarbans: { name: 'Sundarbans Mangrove Forest', x: -6900, y: 82, z: 5550, h: -1.42, spd: 70 },
+  coxs: { name: "Cox's Bazar & Bay of Bengal", x: 11200, y: 128, z: 8520, h: -1.36, spd: 78 },
+  hills: { name: 'Chittagong Hill Tracts & Kaptai', x: 13400, y: 345, z: -2850, h: -1.40, spd: 84 },
+  meghna: {
+    name: 'Meghna Suspension Bridge',
+    x: riverX(MEGHNA_START_Z),
+    y: 88,
+    z: MEGHNA_START_Z,
+    h: Math.atan2(riverX(MEGHNA_BRIDGE_Z) - riverX(MEGHNA_START_Z), -(MEGHNA_BRIDGE_Z - MEGHNA_START_Z)),
+    spd: 74,
+  },
 }
 
 const CAM_MODES = ['Chase', 'Cockpit', 'Wing', 'Underwater Showcase']
@@ -308,6 +317,7 @@ async function boot() {
     bushGroup.visible = next === 'bush'
     jetGroup.visible = next === 'jet'
     if (jetModel.trailMesh) jetModel.trailMesh.visible = false
+    if (jetModel.wingmanMesh) jetModel.wingmanMesh.visible = false
     if (next === 'jet' && flight.airborne && flight.vel.length() < 95) {
       const dir = new THREE.Vector3(0, 0, -1).applyQuaternion(flight.q)
       flight.vel.copy(dir).multiplyScalar(115)
@@ -593,6 +603,9 @@ async function boot() {
       renderQ.copy(flight.q)
     }
 
+    const actG = activeGroup()
+    actG.position.copy(renderPos)
+    actG.quaternion.copy(renderQ)
     activeModel().animate(flight, dt, t, {
       playing,
       night: sky ? sky.uNight.value : 0,
@@ -617,6 +630,14 @@ async function boot() {
       previewSky.position.copy(camera.position)
       structures.update(dt, t, renderPos, false, null)
     }
+
+    // Drive speed-proportional Radial Velocity Motion Blur & HDR Afterburner Bloom (6/6)
+    const wantBlur = (playing && worldLoaded && flight.airborne)
+      ? THREE.MathUtils.clamp((flight.tas - 72) / 360, 0, 1) * 0.024 + (flight.boostActive ? 0.011 : 0)
+      : 0
+    rendererApi.motionBlurAmount.value += (wantBlur - rendererApi.motionBlurAmount.value) * (1 - Math.exp(-dt * 7.5))
+    const wantBloom = (playing && flight.aircraftId === 'jet' && flight.boostActive) ? 0.21 : 0.14
+    rendererApi.bloomStrength.value += (wantBloom - rendererApi.bloomStrength.value) * (1 - Math.exp(-dt * 6.0))
 
     if (playing && worldLoaded && !rendererApi.isSoftware && slowFrameStreak < 18 && quality.update(dt)) {
       rendererApi.resize(camera)
@@ -664,7 +685,7 @@ async function boot() {
     scene.remove(previewSky, previewSun, previewSun.target, previewHemi)
     previewSky.dispose()
 
-    sky = await createSkySystem({ scene, renderer: rendererApi.renderer, camera, quality })
+    sky = await createSkySystem({ scene, renderer: rendererApi.renderer, camera, quality, isSoftware: rendererApi.isSoftware })
     terrain = await createTerrain({
       scene,
       quality,
@@ -700,13 +721,9 @@ async function boot() {
 
     quality.warmup(2.5)
     if ($('qualityBtn')) $('qualityBtn').textContent = quality.label()
+    if ($('lightBtn')) $('lightBtn').textContent = sky.presetName()
     rendererApi.resize(camera)
     worldLoaded = true
-    window.__csDebug = {
-      get visibleTerrain() { return terrain?.group?.children?.filter((m) => m.visible).length ?? 0 },
-      get totalTerrain() { return terrain?.group?.children?.length ?? 0 },
-      get backend() { return rendererApi.backend },
-    }
     updateInstallUi({
       pct: 100,
       downloadedBytes: TOTAL_ASSET_BYTES,

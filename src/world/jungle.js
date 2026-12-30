@@ -11,7 +11,7 @@ import * as THREE from 'three/webgpu'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import {
-  Fn, uniform, attribute, texture, uv, positionLocal, positionWorld,
+  Fn, uniform, attribute, texture, uv, positionLocal, positionWorld, normalViewGeometry,
   cameraPosition, vec3, float, mix, sin, cos, smoothstep, clamp, dot, max, pow, normalize,
 } from 'three/tsl'
 import { height, vegetation, airportMask } from './map.js'
@@ -337,14 +337,19 @@ export async function createJungle({ scene, quality, sky, isSoftware = false }) 
     map: rockDiff, normalMap: rockNor, roughness: 0.66, metalness: 0.04,
   })
 
-  // Photo-scanned RGBA leaf-bough shader with wind sway, backlit sun translucency & deep rainforest AO
+  // Photo-scanned RGBA leaf-bough shader with non-inverting dome normals, wind sway,
+  // golden backlit sun translucency, rainforest AO, and shared Mie aerial perspective
   const makeCanopyMaterial = (castAlpha = 0.34, withWind = true) => {
     const m = new THREE.MeshStandardNodeMaterial({
       side: THREE.DoubleSide,
       alphaTest: castAlpha,
-      roughness: 0.44, // waxy tropical leaves catch sky & sun specular highlights
+      roughness: 0.74, // natural tropical leaf roughness (prevents plastic grey backface glare)
       metalness: 0.0,
+      fog: false,
     })
+    // CRITICAL: bypass Three.js DoubleSide negateOnBackSide so outward spherized crown-dome
+    // normals stay outward on both faces of every leaf card (zero black/grey triangle artifacts!)
+    m.normalNode = normalViewGeometry
     const uv1 = attribute('uv1', 'vec2')
     const texSample = texture(leafSpray, uv())
 
@@ -360,15 +365,15 @@ export async function createJungle({ scene, quality, sky, isSoftware = false }) 
     }
 
     m.colorNode = Fn(() => {
-      const ao = clamp(uv1.x, 0.16, 1.08)
+      const ao = clamp(uv1.x, 0.22, 1.08)
       // Subtle world-space canopy variation between deep Sundari emerald and sun-warmed tropical shoots
       const macroVar = sin(positionWorld.x.mul(0.014).add(positionWorld.z.mul(0.017))).mul(0.5).add(0.5)
-      const leafTone = mix(vec3(0.76, 0.88, 0.70), vec3(0.92, 0.98, 0.78), macroVar)
+      const leafTone = mix(vec3(0.74, 0.90, 0.66), vec3(0.95, 1.02, 0.74), macroVar)
       let base = texSample.rgb.mul(leafTone).mul(ao)
       const V = normalize(cameraPosition.sub(positionWorld))
-      const back = pow(max(dot(V, sky.uSunDir), 0.0), 3.4).mul(float(1.0).sub(sky.uNight))
-      base = base.add(vec3(0.24, 0.35, 0.06).mul(back).mul(ao))
-      return base
+      const back = pow(max(dot(V.negate(), sky.uSunDir), 0.0), 2.8).mul(float(1.0).sub(sky.uNight))
+      base = base.add(sky.uSunColor.mul(vec3(0.30, 0.38, 0.09)).mul(back).mul(ao))
+      return sky.applyAerialPerspective(base, positionWorld)
     })()
 
     m.opacityNode = texSample.a
@@ -380,8 +385,9 @@ export async function createJungle({ scene, quality, sky, isSoftware = false }) 
 
   // Pinnate feather palm & Sundarbans Golpata frond TSL material
   const palmFrondMat = new THREE.MeshStandardNodeMaterial({
-    side: THREE.DoubleSide, alphaTest: 0.38, roughness: 0.42,
+    side: THREE.DoubleSide, alphaTest: 0.38, roughness: 0.70, metalness: 0.0, fog: false,
   })
+  palmFrondMat.normalNode = normalViewGeometry
   {
     const uv1 = attribute('uv1', 'vec2')
     palmFrondMat.positionNode = Fn(() => {
@@ -390,12 +396,13 @@ export async function createJungle({ scene, quality, sky, isSoftware = false }) 
       return positionLocal.add(vec3(sin(ph).mul(0.42).mul(h).mul(uWind), cos(ph.mul(1.3)).mul(0.11).mul(h), cos(ph).mul(0.32).mul(h).mul(uWind)))
     })()
     palmFrondMat.colorNode = Fn(() => {
-      const ao = clamp(uv1.x, 0.30, 1.06)
+      const ao = clamp(uv1.x, 0.32, 1.06)
       const midrib = smoothstep(0.09, 0.0, uv().x.sub(0.5).abs())
-      const frondGreen = mix(vec3(0.10, 0.31, 0.08), vec3(0.29, 0.48, 0.14), midrib)
+      const frondGreen = mix(vec3(0.11, 0.34, 0.08), vec3(0.31, 0.50, 0.14), midrib)
       const V = normalize(cameraPosition.sub(positionWorld))
-      const back = pow(max(dot(V, sky.uSunDir), 0.0), 3.6).mul(float(1.0).sub(sky.uNight))
-      return frondGreen.mul(ao).add(vec3(0.18, 0.28, 0.05).mul(back))
+      const back = pow(max(dot(V.negate(), sky.uSunDir), 0.0), 3.0).mul(float(1.0).sub(sky.uNight))
+      const lit = frondGreen.mul(ao).add(sky.uSunColor.mul(vec3(0.24, 0.32, 0.07)).mul(back))
+      return sky.applyAerialPerspective(lit, positionWorld)
     })()
     palmFrondMat.opacityNode = Fn(() => {
       const side = uv().x.sub(0.5).abs().mul(2.0)

@@ -169,34 +169,39 @@ export async function createOcean({ scene, quality, sky }) {
       .mul(clamp(crest.add(0.35), 0.0, 1.0)).mul(seaMask)
     bodyCol = bodyCol.add(vec3(0.025, 0.22, 0.25).mul(sss.mul(0.78)))
 
-    // Elevation-aware Fresnel sky reflection (roughness-conserving across distance so zero 2.8km seam!)
+    // Elevation-aware Fresnel sky, sun-glow & subtle coastal headland silhouette reflection
     const R = reflect(V.negate(), N)
     const rUp = clamp(R.y, 0.0, 1.0)
-    const zenithDay = vec3(0.10, 0.26, 0.54)
-    const horizonDay = sky.uFogColor.mul(0.88)
-    const sunGlow = pow(max(dot(R, lightDir), 0.0), 9.0).mul(0.34)
-    const skyReflDay = mix(horizonDay, zenithDay, pow(rUp, 0.52)).add(sky.uSunColor.mul(sunGlow))
+    const rSun = max(dot(normalize(vec3(R.x, max(R.y, 0.02), R.z)), lightDir), 0.0)
+    const zenithDay = mix(vec3(0.10, 0.27, 0.54), sky.uFogColor.mul(0.72), float(0.28))
+    const horizonDay = mix(sky.uFogColor.mul(0.94), sky.uSunScatterColor.mul(1.06), pow(rSun, 3.2).mul(0.65))
+    const sunGlow = pow(max(dot(R, lightDir), 0.0), 10.0).mul(0.55)
+    let skyReflDay = mix(horizonDay, zenithDay, pow(rUp, 0.48)).add(sky.uSunColor.mul(sunGlow))
+    // Subtle dark mountain/jungle silhouette reflection in calm sheltered Kaptai & nearshore water
+    const calmShelter = smoothstep(18.0, 2.5, depthM).mul(float(1.0).sub(seaMask.mul(0.55))).mul(smoothstep(0.22, 0.02, rUp))
+    skyReflDay = mix(skyReflDay, vec3(0.035, 0.065, 0.058), calmShelter.mul(0.46))
     const skyReflNight = mix(vec3(0.04, 0.075, 0.14), vec3(0.015, 0.03, 0.07), pow(rUp, 0.6))
     const reflCol = mix(skyReflDay, skyReflNight, sky.uNight)
 
     // Unresolved distant wave facets tilt toward the viewer on average — cap distant grazing Fresnel smoothly!
     const distRough = smoothstep(600.0, 6500.0, dist)
     const ndv = clamp(dot(N, V), 0.0, 1.0)
-    const rawFresnel = float(0.024).add(float(0.976).mul(pow(float(1.0).sub(ndv), 4.6)))
-    const maxFresnel = mix(float(0.84), float(0.48), distRough)
-    const fresnel = clamp(rawFresnel.mul(mix(float(1.0), float(0.62), distRough)), 0.024, maxFresnel)
+    const rawFresnel = float(0.028).add(float(0.972).mul(pow(float(1.0).sub(ndv), 4.4)))
+    const maxFresnel = mix(float(0.88), float(0.54), distRough)
+    const fresnel = clamp(rawFresnel.mul(mix(float(1.0), float(0.68), distRough)), 0.028, maxFresnel)
 
-    // Dual-lobe Sun / Jochna Moon glitter path across waves
+    // Triple-lobe Liquid Golden Sun-Road / Jochna Moon glitter path across waves
     const H = normalize(lightDir.add(V))
     const ndh = max(dot(N, H), 0.0)
-    const specTight = pow(ndh, 360.0).mul(4.8)
-    const specBroad = pow(ndh, 38.0).mul(0.24)
-    const lightTint = mix(sky.uSunColor, vec3(0.75, 0.86, 1.0), sky.uNight)
-    const spec = lightTint.mul(specTight.add(specBroad))
+    const specTight = pow(ndh, 480.0).mul(6.4)
+    const specMid = pow(ndh, 68.0).mul(0.56)
+    const specRoad = pow(ndh, 15.0).mul(0.13).mul(pow(max(dot(V.negate().mul(vec3(1.0, 0.0, 1.0)), vec3(lightDir.x, 0.0, lightDir.z).negate()), 0.0), 2.0))
+    const lightTint = mix(sky.uSunColor.mul(vec3(1.08, 0.96, 0.82)), vec3(0.75, 0.86, 1.0), sky.uNight)
+    const spec = lightTint.mul(specTight.add(specMid).add(specRoad))
 
-    // Cox's Bazar & shoreline rolling surf bars + true gale-only whitecaps (liquid clear water in normal weather!)
-    const foamNoise = mx_fractal_noise_float(vec3(wp.div(10.5), uTime.mul(0.18)), 3, 2.0, 0.5).mul(0.5).add(0.5)
-    const foamFine = mx_fractal_noise_float(vec3(wp.div(2.8), uTime.mul(0.32)), 2, 2.0, 0.5).mul(0.5).add(0.5)
+    // Cox's Bazar & shoreline rolling surf bars + true gale-only whitecaps (reuses scrolling waterNormalTex = 4x faster GPU!)
+    const foamNoise = clamp(n1.x.mul(0.52).add(n3.y.mul(0.48)).add(0.5), 0.0, 1.0)
+    const foamFine = clamp(n2.x.mul(0.58).add(n1.y.mul(0.42)).add(0.5), 0.0, 1.0)
     const surfBand = sin(depthM.mul(3.2).sub(uTime.mul(2.9)).add(foamNoise.mul(2.2)))
     const shoreBreak = smoothstep(3.2, 0.12, depthM).mul(smoothstep(0.54, 0.96, surfBand)).mul(foamFine.mul(0.55).add(0.45)).mul(seaMask.mul(0.78).add(0.22))
     const shoreEdge = smoothstep(0.42, 0.02, depthM).mul(foamNoise.mul(0.55).add(0.45))
@@ -212,14 +217,13 @@ export async function createOcean({ scene, quality, sky }) {
 
     const foam = clamp(shoreBreak.mul(0.68).add(shoreEdge.mul(0.84)).add(whitecap.mul(0.45)).add(propWash).add(wakeTrail), 0.0, 1.0)
     const litScale = mix(float(1.0), float(0.32), sky.uNight)
-    const foamCol = vec3(0.90, 0.94, 0.97).mul(litScale)
+    const foamCol = mix(vec3(0.94, 0.93, 0.90), sky.uSunColor.mul(0.96), float(0.32)).mul(litScale)
 
     let col = mix(bodyCol.mul(litScale), reflCol, fresnel).add(spec)
     col = mix(col, foamCol, foam)
 
-    // Smooth aerial-perspective blend into distant horizon sky
-    const fogFactor = float(1.0).sub(exp(dist.mul(-0.000023)))
-    col = mix(col, sky.uFogColor, clamp(fogFactor, 0.0, 0.95))
+    // Shared Rayleigh + directional Mie golden aerial perspective into distant horizon
+    col = sky.applyAerialPerspective(col, positionWorld)
 
     const under = mix(vec3(0.03, 0.24, 0.32).mul(litScale), reflCol.mul(1.15), smoothstep(0.45, 0.85, V.y.negate()))
     return frontFacing.select(col, under)

@@ -2,7 +2,7 @@
 // - Online: fast 900ms-raced network-first HTML navigation so new deploys load on the very first visit.
 // - Offline / slow network: instant local Cache Storage fallback with zero network dependency.
 // - Preserves `cloudystorm-assets-*` persistent game asset caches across code deployments!
-const CACHE = 'cloudystorm-pwa-v18'
+const CACHE = 'cloudystorm-pwa-v21'
 const ASSET_CACHE_PREFIX = 'cloudystorm-assets-'
 const ASSETS = ['./', './index.html', './manifest.webmanifest']
 
