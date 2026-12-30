@@ -1,3 +1,14 @@
 node_modules/
 package-lock.json
 dist/
+android/.gradle/
+android/build/
+android/app/build/
+android/app/src/main/assets/www/
+android/local.properties
+android/keystore/
+*.apk
+*.aab
+*.keystore
+*.jks
+*.p12

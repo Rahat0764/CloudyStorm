@@ -9,7 +9,10 @@ export const TIERS = {
 }
 export const TIER_ORDER = ['low', 'medium', 'high', 'ultra']
 
+import { isNativeApk, nativeCpuCores, nativeRamGb, nativeRefreshHz } from './native.js'
+
 export function isMobileDevice() {
+  if (isNativeApk()) return true
   if (typeof navigator === 'undefined') return false
   const ua = navigator.userAgent || ''
   return /Android|iPhone|iPad|iPod|Mobile/i.test(ua) || (navigator.maxTouchPoints > 1 && /Macintosh/.test(ua))
@@ -17,9 +20,14 @@ export function isMobileDevice() {
 
 function detectTier() {
   const mobile = isMobileDevice()
-  // Note: iOS Safari / WebKit omits navigator.deviceMemory; treat omitted as 6 GB modern device
-  const mem = navigator.deviceMemory || 6
-  const cores = navigator.hardwareConcurrency || 6
+  const mem = nativeRamGb()
+  const cores = nativeCpuCores()
+  if (isNativeApk()) {
+    // Native Android GameMode unlocks sustained Big/Prime CPU & Adreno/Mali GPU clocks!
+    if (mem >= 7.5 && cores >= 8) return 'high'
+    if (mem >= 5.5 && cores >= 6) return 'high'
+    return mem >= 3.8 ? 'medium' : 'low'
+  }
   if (mobile) {
     if (mem >= 8 && cores >= 8) return 'high'
     return mem >= 4 && cores >= 4 ? 'medium' : 'low'
@@ -38,8 +46,10 @@ export function createQuality() {
     auto: saved ? saved === 'auto' : true,
     tier: saved && saved !== 'auto' && TIERS[saved] ? saved : detectTier(),
     scale: 1,
-    fps: 60,
+    fps: nativeRefreshHz(),
+    refreshHz: nativeRefreshHz(),
     isMobile: isMobileDevice(),
+    isNative: isNativeApk(),
     get settings() { return TIERS[q.tier] },
     warmup(sec = 2.0) {
       warmupLeft = Math.max(warmupLeft, sec)

@@ -3,12 +3,20 @@
 // with zero duplicate network fetches and full offline resilience.
 import * as THREE from 'three/webgpu'
 import { ASSET_CACHE, assetUrl } from './installer.js'
+import { isNativeApk } from './native.js'
 
 export { assetUrl }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 export async function fetchCachedBlob(url) {
+  // Inside Native Android APK: assets live in memory-mapped APK AssetManager — read directly with 0 Cache Storage duplication!
+  if (isNativeApk()) {
+    const res = await fetch(url)
+    if (!res.ok) throw new Error(`Missing bundled APK asset ${url} (${res.status})`)
+    return await res.blob()
+  }
+
   let cache = null
   if (typeof caches !== 'undefined') {
     try {

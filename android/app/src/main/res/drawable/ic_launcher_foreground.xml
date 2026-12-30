@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Sleek Twin-Engine Bengal Supersonic Fighter Jet Silhouette -->
+    <path
+        android:fillColor="#FFEAF2FA"
+        android:pathData="M54,24 L58,39 L79,57 L79,61 L59,55 L58,68 L64,74 L64,77 L56,73 L54,75 L52,73 L44,77 L44,74 L50,68 L49,55 L29,61 L29,57 L50,39 Z" />
+    <!-- Emerald & Crimson Bangladesh Squadron Dorsal Trim -->
+    <path
+        android:fillColor="#FF006A4E"
+        android:pathData="M54,31 L56,43 L56,66 L52,66 L52,43 Z" />
+    <path
+        android:fillColor="#FFF42A41"
+        android:pathData="M54,48m-2.3,0a2.3,2.3 0,1 1,4.6 0a2.3,2.3 0,1 1,-4.6 0" />
+    <!-- Twin Blazing Golden-Orange Afterburner Plumes -->
+    <path
+        android:fillColor="#FFFF8C1A"
+        android:pathData="M48.5,73 L51.5,73 L50,84 Z" />
+    <path
+        android:fillColor="#FFFF8C1A"
+        android:pathData="M56.5,73 L59.5,73 L58,84 Z" />
+    <path
+        android:fillColor="#FFFFF4CC"
+        android:pathData="M49.3,73 L50.7,73 L50,79.5 Z" />
+    <path
+        android:fillColor="#FFFFF4CC"
+        android:pathData="M57.3,73 L58.7,73 L58,79.5 Z" />
+</vector>

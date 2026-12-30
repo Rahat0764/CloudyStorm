@@ -9,6 +9,7 @@ import {
   mx_fractal_noise_float, uniform, normalize, step,
 } from 'three/tsl'
 import { loadTextureArray, assetUrl } from '../core/textures.js'
+import { isNativeApk, nativeCpuCores } from '../core/native.js'
 
 const ROOT = 65536
 const N = 32 // cells per chunk side
@@ -181,7 +182,8 @@ export async function createTerrain({ scene, quality, sky, onProgress }) {
   scene.add(group)
   const index = makeIndex(N)
   const workers = []
-  const nW = Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 4) - 1))
+  const maxPool = isNativeApk() ? 6 : 4
+  const nW = Math.max(1, Math.min(maxPool, nativeCpuCores() - (isNativeApk() ? 2 : 1)))
   const pending = new Map()
   let nextId = 1
   for (let i = 0; i < nW; i++) {

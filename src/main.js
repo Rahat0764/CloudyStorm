@@ -13,6 +13,9 @@ import { createRenderer } from './core/renderer.js'
 import {
   checkInstallStatus, installGameAssets, formatMB, formatSpeed, formatEta, TOTAL_ASSET_BYTES,
 } from './core/installer.js'
+import {
+  isNativeApk, nativeCpuCores, nativeRefreshHz, nativeGameModeLabel, nativeReportFrameNs,
+} from './core/native.js'
 import { height, AIRPORT, riverX } from './world/map.js'
 import { createTerrain } from './world/terrain.js'
 import { createStructures } from './world/structures.js'
@@ -653,6 +656,7 @@ async function boot() {
       console.error(err)
     }
     const workMs = performance.now() - t0
+    if (isNativeApk()) nativeReportFrameNs(workMs * 1e6)
     if (worldLoaded && playing && workMs > 140) {
       slowFrameStreak = Math.min(25, slowFrameStreak + 1)
       if (slowFrameStreak === 18) {
@@ -668,17 +672,33 @@ async function boot() {
     scheduleNext()
   }
 
+  // Handle Android hardware/gesture Back press cleanly (toggles in-flight pause instead of exiting!)
+  window.__csBackPressed = () => {
+    const dlg = $('touchDialog')
+    if (dlg?.open) { dlg.close(); return true }
+    if (worldLoaded && playing) { togglePause(false); return true }
+    return false
+  }
+  if (isNativeApk()) {
+    if ($('apkBtn')) $('apkBtn').hidden = true
+    if ($('fsMenu')) $('fsMenu').hidden = true
+    if ($('fs')) $('fs').hidden = true
+  }
+
   requestAnimationFrame(frame)
 
-  // ---------------- Build Full 3D World From Cached Browser Storage ----------------
+  // ---------------- Build Full 3D World From Cached Browser Storage or Bundled Offline APK ----------------
   async function initializeWorldFromCache() {
+    const nativeMode = isNativeApk()
     updateInstallUi({
       pct: 100,
       downloadedBytes: TOTAL_ASSET_BYTES,
       totalBytes: TOTAL_ASSET_BYTES,
       remainingBytes: 0,
-      etaSec: 'Preparing 3D shaders…',
-      note: 'Loading saved PBR textures, 2K HDRI & 3D wildlife from browser storage…',
+      etaSec: nativeMode ? 'Native GPU Shader Compile…' : 'Preparing 3D shaders…',
+      note: nativeMode
+        ? 'Streaming bundled offline 2K PBR & 3D assets directly from Android APK…'
+        : 'Loading saved PBR textures, 2K HDRI & 3D wildlife from browser storage…',
     })
 
     // Remove temporary 0-MB preview sky & lights before mounting full dynamic SkySystem
@@ -696,7 +716,7 @@ async function boot() {
         totalBytes: TOTAL_ASSET_BYTES,
         remainingBytes: 0,
         etaSec: 'Building Bengal terrain…',
-        note: `Decoding saved PBR terrain arrays (${Math.round(p * 100)}%)…`,
+        note: `Decoding 2K PBR terrain arrays (${Math.round(p * 100)}%)…`,
       }),
     })
     if (rendererApi.isSoftware) terrain.setMinSize(512)
@@ -729,8 +749,12 @@ async function boot() {
       downloadedBytes: TOTAL_ASSET_BYTES,
       totalBytes: TOTAL_ASSET_BYTES,
       remainingBytes: 0,
-      etaSec: `Offline Ready • ${rendererApi.backend}`,
-      note: `✓ Installed in browser (${formatMB(TOTAL_ASSET_BYTES)}) • Stays saved for instant offline play`,
+      etaSec: nativeMode
+        ? `Full Offline APK • ${nativeCpuCores()}C • ${nativeRefreshHz()}Hz • ${rendererApi.backend}`
+        : `Offline Ready • ${rendererApi.backend}`,
+      note: nativeMode
+        ? `✓ Full Offline Android Engine (${nativeGameModeLabel()} CPU/GPU Mode • Zero internet required)`
+        : `✓ Installed in browser (${formatMB(TOTAL_ASSET_BYTES)}) • Stays saved for instant offline play`,
     })
 
     if (installBtn) installBtn.hidden = true
@@ -743,11 +767,11 @@ async function boot() {
   }
 
   // ---------------- Persistent Install -> Play Orchestration ----------------
-  updateInstallUi({ indeterminate: true, etaSec: 'Checking browser cache…', note: 'Checking saved game assets…' })
+  updateInstallUi({ indeterminate: true, etaSec: 'Checking storage…', note: 'Checking game assets…' })
   const status = await checkInstallStatus()
 
   if (status.installed) {
-    // Already installed in browser! Skip Install button and go straight to Play!
+    // Already installed (or bundled in Native Offline APK)! Skip Install button and go straight to Play!
     if (installBtn) installBtn.hidden = true
     await initializeWorldFromCache()
   } else {
@@ -824,8 +848,8 @@ async function boot() {
     })
   }
 
-  // Register Service Worker for offline PWA shell caching
-  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+  // Register Service Worker for web PWA shell caching ONLY (skip inside Native Offline APK!)
+  if (!isNativeApk() && 'serviceWorker' in navigator && location.protocol.startsWith('http')) {
     navigator.serviceWorker.register('./sw.js').catch(() => {})
     navigator.serviceWorker.addEventListener('message', (ev) => {
       if (ev.data?.type === 'CS_SW_PING' && ev.ports?.[0]) {

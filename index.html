@@ -187,9 +187,26 @@
       border: none;
       box-shadow: 0 6px 24px rgba(3, 15, 30, 0.48);
     }
+    #apkBtn {
+      display: inline-flex; align-items: center; gap: 6px;
+      text-decoration: none;
+      background: linear-gradient(180deg, rgba(255, 196, 86, 0.24), rgba(214, 134, 28, 0.28));
+      border: 1px solid rgba(255, 206, 112, 0.52);
+      color: #ffe8b8;
+      border-radius: 999px;
+      padding: 11px 18px;
+      font-size: 13.5px;
+      font-weight: 700;
+      min-height: 44px;
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      transition: transform 0.15s ease, background 0.15s ease;
+    }
+    #apkBtn[hidden] { display: none !important; }
     @media (hover: hover) {
       #installBtn:hover:not(:disabled) { background: linear-gradient(180deg, #8effc8, #3ee09b); transform: translateY(-1px); }
       #fly:hover:not(:disabled) { background: #ffffff; transform: translateY(-1px); }
+      #apkBtn:hover { background: linear-gradient(180deg, rgba(255, 208, 108, 0.36), rgba(224, 146, 38, 0.40)); transform: translateY(-1px); }
     }
 
     #settings, #spawnBar {
@@ -515,6 +532,7 @@
       <button id="installBtn" type="button" hidden>⬇ Install Game (86.4 MB)</button>
       <button id="fly" type="button" hidden>▶ Play</button>
       <button id="fsMenu" type="button" aria-pressed="false">⛶ Fullscreen</button>
+      <a id="apkBtn" href="https://github.com/Rahat0764/CloudyStorm/releases/latest/download/CloudyStorm-BengalDelta-Offline.apk" download="CloudyStorm-BengalDelta-Offline.apk">📱 Offline Android APK</a>
     </div>
 
     <div id="settings">

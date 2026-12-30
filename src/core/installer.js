@@ -6,6 +6,8 @@
 //   via Cache Storage + `navigator.storage.persist()`.
 // - Reports live percentage (%), downloaded MB, remaining MB, speed, and ETA.
 
+import { isNativeApk } from './native.js'
+
 export const ASSET_CACHE = 'cloudystorm-assets-v1'
 const INSTALL_FLAG_KEY = 'cs2.installed.v1'
 
@@ -81,6 +83,16 @@ export async function openAssetCache() {
 }
 
 export async function checkInstallStatus() {
+  if (isNativeApk()) {
+    return {
+      installed: true,
+      nativeApk: true,
+      cachedBytes: TOTAL_ASSET_BYTES,
+      totalBytes: TOTAL_ASSET_BYTES,
+      missing: [],
+      cacheAvailable: true,
+    }
+  }
   const cache = await openAssetCache()
   if (!cache) {
     return {

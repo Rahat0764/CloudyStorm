@@ -4,6 +4,8 @@
 // - Haptic vibration feedback (touchdown, water splash, afterburner, stall, UI detents)
 // - Customizable touch button size, X/Y position margins, opacity & left/right hand swap
 // - Full PlayStation / Xbox Gamepad (with L1/R1 zero-skid flat turn) + Desktop Keyboard & Mouse orbit
+import { isNativeApk, nativeVibrate, nativeSetGyroEnabled, nativeReadGyro } from '../core/native.js'
+
 const clamp = (x, a = -1, b = 1) => Math.max(a, Math.min(b, x))
 
 const DEFAULT_CFG = {
@@ -66,14 +68,17 @@ export function createControls({ onToggleFlaps, onSwitchAircraft, onCycleCamera,
   document.body.classList.add('mode-' + state.mode)
   applyCfgToDom()
 
-  // ---------------- Haptic Vibration Feedback ----------------
+  // ---------------- Haptic Vibration Feedback (Native Android VibrationEffect + Web Fallback) ----------------
   let lastHaptic = 0
   function vibrate(pattern = 12, minGapMs = 45) {
-    if (!cfg.haptics || typeof navigator.vibrate !== 'function') return
+    if (!cfg.haptics) return
     const now = performance.now()
     if (now - lastHaptic < minGapMs) return
     lastHaptic = now
-    try { navigator.vibrate(pattern) } catch { /* ignore */ }
+    if (nativeVibrate(pattern)) return
+    if (typeof navigator.vibrate === 'function') {
+      try { navigator.vibrate(pattern) } catch { /* ignore */ }
+    }
   }
 
   // ---------------- Keyboard & Mouse Orbit ----------------
@@ -225,6 +230,10 @@ export function createControls({ onToggleFlaps, onSwitchAircraft, onCycleCamera,
   let rawBeta = 0, rawGamma = 0, gyroBasePitch = null, gyroBaseRoll = null, hasGyroEvent = false
 
   function readTiltAxes() {
+    if (isNativeApk()) {
+      const ng = nativeReadGyro()
+      if (ng) return ng
+    }
     const angle = (screen.orientation && typeof screen.orientation.angle === 'number')
       ? screen.orientation.angle
       : (typeof window.orientation === 'number' ? window.orientation : 0)
@@ -251,14 +260,17 @@ export function createControls({ onToggleFlaps, onSwitchAircraft, onCycleCamera,
 
   async function toggleGyro(forceVal) {
     const next = typeof forceVal === 'boolean' ? forceVal : !cfg.gyro
-    if (next && typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+    if (next && !isNativeApk() && typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
       try {
         const res = await DeviceOrientationEvent.requestPermission()
         if (res !== 'granted') return false
       } catch { return false }
     }
     cfg.gyro = next
-    if (next) {
+    if (isNativeApk()) {
+      nativeSetGyroEnabled(next)
+      if (next) { hasGyroEvent = true; gyroBasePitch = null }
+    } else if (next) {
       gyroBasePitch = null
       window.addEventListener('deviceorientation', onDeviceOrientation)
     } else {
@@ -267,7 +279,10 @@ export function createControls({ onToggleFlaps, onSwitchAircraft, onCycleCamera,
     saveCfg()
     return cfg.gyro
   }
-  if (cfg.gyro) window.addEventListener('deviceorientation', onDeviceOrientation)
+  if (cfg.gyro) {
+    if (isNativeApk()) { nativeSetGyroEnabled(true); hasGyroEvent = true }
+    else window.addEventListener('deviceorientation', onDeviceOrientation)
+  }
 
   // ---------------- Gamepad Polling (DualSense / Xbox) ----------------
   const prevBtn = []
@@ -333,13 +348,19 @@ export function createControls({ onToggleFlaps, onSwitchAircraft, onCycleCamera,
     const kBoost = keys.has('Space')
     const kBrake = keys.has('KeyB')
 
-    // Gyro tilt contribution
+    // Gyro tilt contribution (120Hz Native SensorManager or Web DeviceOrientation)
     let gRoll = 0, gPitch = 0
-    if (cfg.gyro && hasGyroEvent && gyroBasePitch !== null) {
+    if (cfg.gyro && (hasGyroEvent || isNativeApk())) {
       const t = readTiltAxes()
-      const dzTilt = (deg) => Math.abs(deg) < 1.2 ? 0 : deg - Math.sign(deg) * 1.2
-      gRoll = clamp((dzTilt(t.roll - gyroBaseRoll) / 27) * cfg.gyroSens, -1, 1)
-      gPitch = clamp((dzTilt(t.pitch - gyroBasePitch) / 23) * cfg.gyroSens, -1, 1) * pitchSign
+      if (gyroBasePitch === null && (t.roll !== 0 || t.pitch !== 0)) {
+        gyroBasePitch = t.pitch
+        gyroBaseRoll = t.roll
+      }
+      if (gyroBasePitch !== null) {
+        const dzTilt = (deg) => Math.abs(deg) < 1.2 ? 0 : deg - Math.sign(deg) * 1.2
+        gRoll = clamp((dzTilt(t.roll - gyroBaseRoll) / 27) * cfg.gyroSens, -1, 1)
+        gPitch = clamp((dzTilt(t.pitch - gyroBasePitch) / 23) * cfg.gyroSens, -1, 1) * pitchSign
+      }
     }
 
     let nextGas = currentGas
