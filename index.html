@@ -472,6 +472,34 @@
       #fps { display: none !important; }
       #stats { max-width: 52dvw; }
     }
+    #racePill {
+      position: fixed;
+      left: 50%;
+      bottom: max(12px, env(safe-area-inset-bottom, 0px));
+      transform: translateX(-50%);
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 6px 16px;
+      border-radius: 999px;
+      background: rgba(7, 20, 36, 0.72);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid rgba(145, 214, 255, 0.24);
+      font-variant-numeric: tabular-nums;
+      font-size: 13px;
+      font-weight: 700;
+      color: #f4f9ff;
+      pointer-events: auto;
+      cursor: pointer;
+      white-space: nowrap;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+    }
+    #raceJets { display: inline-flex; gap: 3px; font-size: 11px; color: rgba(196, 222, 246, 0.46); }
+    #raceJets b { color: #6be0ff; text-shadow: 0 0 8px rgba(107, 224, 255, 0.75); }
+    #bankSvg { width: 42px; height: 18px; overflow: visible; }
+    #raceKts { color: #ffffff; font-weight: 800; }
+    #raceKts small { font-size: 10px; font-weight: 600; opacity: 0.78; }
   </style>
 </head>
 <body>
@@ -481,6 +509,17 @@
     <div id="stats"></div>
     <div id="radarWrap"><canvas id="radar"></canvas></div>
     <div id="tip" hidden></div>
+
+    <div id="racePill" class="edgeHud" title="Tap to toggle 6-Jet Supersonic Race / Wingman Free Flight">
+      <span id="raceRank">4th</span>
+      <span id="raceJets" aria-hidden="true"><span>✈</span><span>✈</span><b>✈</b><span>✈</span><span>✈</span><span>✈</span></span>
+      <svg id="bankSvg" viewBox="-24 -10 48 20" aria-hidden="true">
+        <line x1="-20" y1="0" x2="20" y2="0" stroke="rgba(255,255,255,0.18)" stroke-width="1.2"/>
+        <line id="bankLine" x1="-18" y1="0" x2="18" y2="0" stroke="#66d9ff" stroke-width="2.2" stroke-linecap="round"/>
+        <circle cx="0" cy="0" r="2" fill="#ffd984"/>
+      </svg>
+      <span id="raceKts">460 <small>knots</small></span>
+    </div>
 
     <div id="rightDock" class="edgeHud">
       <div id="thrHud">
@@ -502,7 +541,7 @@
       </div>
       <div id="power" role="slider" aria-label="Engine throttle">+<i id="lever"></i><b>−</b></div>
       <div id="touchActions">
-        <button id="boost" type="button">BOOST</button>
+        <button id="boost" type="button">BURNER</button>
         <button id="flap" type="button">FLAP</button>
         <button id="brake" type="button">BRAKE</button>
       </div>
@@ -514,44 +553,45 @@
   </section>
 
   <section id="menu" class="layer">
-    <small class="eyebrow">BENGAL DELTA • SUNDARBANS • BAY OF BENGAL</small>
+    <small class="eyebrow">PURE RUST 3D ENGINE • BENGAL DELTA • SUPERSONIC MACH 1.4</small>
     <h1>CloudyStorm</h1>
-    <p id="desc">Fly a high-output Turbo-STOL amphibious bush plane or an afterburning Bengal Delta Fast Jet across an organized Bangladesh world—wet reflective runways, Bay of Bengal surf &amp; coral reefs, dense Sundarbans mangrove jungle, Royal Bengal tigers, bird flocks &amp; Chittagong hills.</p>
+    <p id="desc">Powered by a pure compiled Rust 3D engine (WebAssembly + Native ARM64 Android OpenGL ES 3.2): Geometry Clipmaps, Hydraulic Erosion canyons, Crepuscular God Rays, Violet-White Shock Diamonds, Mach-1 Vapor Cone, Wingtip Vortices, WFC Metropolis with 3D Interior-Mapped rooms &amp; closed-canopy Sundarbans jungle.</p>
 
     <div id="installCard">
       <div id="installHead">
-        <span id="installPct">Checking…</span>
-        <span id="installEta">Checking browser storage…</span>
+        <span id="installPct">100%</span>
+        <span id="installEta">Booting Rust WASM Engine…</span>
       </div>
-      <progress id="loadProgress" max="100" aria-label="Game asset installation progress"></progress>
-      <span id="installMb">0.0 / 86.4 MB • 86.4 MB remaining</span>
-      <span id="loadNote" role="status" aria-live="polite">Checking saved browser game files…</span>
+      <progress id="loadProgress" max="100" value="100" aria-label="Game asset installation progress"></progress>
+      <span id="installMb">Rust 3D Core • Geometry Clipmaps + 2K PBR Streaming</span>
+      <span id="loadNote" role="status" aria-live="polite">Initializing compiled Rust WebGL2 pipeline…</span>
     </div>
 
     <div id="primaryActions">
-      <button id="installBtn" type="button" hidden>⬇ Install Game (86.4 MB)</button>
-      <button id="fly" type="button" hidden>▶ Play</button>
+      <button id="installBtn" type="button" hidden>⬇ Cache Offline PBR</button>
+      <button id="fly" type="button">▶ Play</button>
       <button id="fsMenu" type="button" aria-pressed="false">⛶ Fullscreen</button>
-      <a id="apkBtn" href="https://github.com/Rahat0764/CloudyStorm/releases/latest/download/CloudyStorm-BengalDelta-Offline.apk" download="CloudyStorm-BengalDelta-Offline.apk">📱 Offline Android APK</a>
+      <a id="apkBtn" href="https://github.com/Rahat0764/CloudyStorm/releases/latest/download/CloudyStorm-BengalDelta-Offline.apk" download="CloudyStorm-BengalDelta-Offline.apk">📱 Native Rust Android APK</a>
     </div>
 
     <div id="settings">
-      <button id="aircraftBtn" type="button">Plane: Bush STOL</button>
-      <button id="modeBtn" type="button" aria-pressed="false">Free flight</button>
+      <button id="aircraftBtn" type="button">Plane: Bengal Jet</button>
+      <button id="modeBtn" type="button" aria-pressed="true" class="on">6-Jet Canyon Race</button>
       <button id="lightBtn" type="button">Golden Hour</button>
-      <button id="weatherBtn" type="button">Dynamic</button>
-      <button id="assistBtn" type="button" aria-pressed="true">Assist: On</button>
-      <button id="qualityBtn" type="button">Auto</button>
+      <button id="weatherBtn" type="button">Clear Mach</button>
+      <button id="assistBtn" type="button" aria-pressed="true" class="on">Assist: On</button>
+      <button id="qualityBtn" type="button">Auto (High)</button>
       <button id="gyroBtn" type="button" aria-pressed="false">Gyro: Off</button>
       <button id="touchCfgBtn" type="button">Touch Setup</button>
     </div>
 
-    <div id="spawnBar" aria-label="Quick spawn locations" hidden>
-      <button type="button" data-spawn="airport">🛫 Airport RWY 36</button>
+    <div id="spawnBar" aria-label="Quick spawn locations">
+      <button type="button" data-spawn="canyon">⚡ Canyon Gorge</button>
+      <button type="button" data-spawn="city">🏙 WFC Metropolis</button>
       <button type="button" data-spawn="sundarbans">🌴 Sundarbans Jungle</button>
-      <button type="button" data-spawn="coxs">🌊 Cox's Bazar &amp; Bay</button>
-      <button type="button" data-spawn="hills">⛰ Hill Tracts &amp; Kaptai</button>
       <button type="button" data-spawn="meghna">🌉 Meghna Bridge</button>
+      <button type="button" data-spawn="airport">🛫 Airport RWY 36</button>
+      <button type="button" data-spawn="coxs">🌊 Cox's Bazar &amp; Bay</button>
     </div>
 
     <p id="hint">Keyboard: WASD / Arrows fly (or X/Z &amp; PgUp/PgDn climb/descend) • Q/E flat turn • Shift/Ctrl throttle • Space Boost/Afterburner • J Switch Jet/Bush • G Flaps • B Brake • C Camera • N Time • M Weather. Touch &amp; Controller supported.</p>

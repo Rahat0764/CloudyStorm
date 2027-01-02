@@ -5,6 +5,9 @@ android/.gradle/
 android/build/
 android/app/build/
 android/app/src/main/assets/www/
+android/app/src/main/assets/tex/
+android/app/src/main/jniLibs/
+rust-engine/target/
 android/local.properties
 android/keystore/
 *.apk

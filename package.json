@@ -8,7 +8,8 @@
     "preview": "vite preview",
     "fetch-assets": "node tools/fetch-assets.mjs",
     "test": "node test/physics.test.mjs",
-    "build:apk": "vite build && gradle -p android assembleRelease"
+    "build:rust": "bash scripts/build-rust.sh",
+    "build:apk": "bash scripts/build-rust.sh && gradle -p android assembleRelease"
   },
   "dependencies": {
     "three": "^0.188.0"

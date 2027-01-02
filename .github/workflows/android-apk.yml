@@ -20,7 +20,16 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Install web dependencies & build offline bundle
+      - name: Setup Rust Toolchain & Android NDK Targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+
+      - name: Build Native Rust Android NDK Engine (ARM64 + ARMv7 + x86_64) & Run Rust Tests
+        run: |
+          SKIP_WASM=1 bash scripts/build-rust.sh
+
+      - name: Run JS + Rust Tests & Build Web Bundle
         run: |
           npm install
           npm test
@@ -44,38 +53,39 @@ jobs:
             yes | "$SDK_MGR" --licenses >/dev/null || true
           fi
 
-      - name: Restore stable signing keystore & build signed Release APK
+      - name: Restore stable signing keystore & build Native Rust Release APK
         env:
           ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
         run: |
           mkdir -p android/keystore
           if [ -n "$ANDROID_KEYSTORE_B64" ]; then
-            # Same key every release => users can update in place without uninstalling.
             echo "$ANDROID_KEYSTORE_B64" | base64 -d > android/keystore/cloudystorm-release.p12
           else
-          keytool -genkeypair -v -storetype PKCS12 \
-            -keystore android/keystore/cloudystorm-release.p12 \
-            -alias cloudystorm -keyalg RSA -keysize 2048 -validity 10000 \
-            -storepass cloudystorm2026 -keypass cloudystorm2026 \
-            -dname "CN=CloudyStorm Bengal Delta, OU=Game Engine, O=Rahat0764, L=Dhaka, S=Dhaka, C=BD"
+            keytool -genkeypair -v -storetype PKCS12 \
+              -keystore android/keystore/cloudystorm-release.p12 \
+              -alias cloudystorm -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass cloudystorm2026 -keypass cloudystorm2026 \
+              -dname "CN=CloudyStorm Bengal Delta, OU=Game Engine, O=Rahat0764, L=Dhaka, S=Dhaka, C=BD"
           fi
           gradle -p android assembleRelease --no-daemon
           cp android/app/build/outputs/apk/release/app-release.apk CloudyStorm-BengalDelta-Offline.apk
+          unzip -l CloudyStorm-BengalDelta-Offline.apk | grep "lib/arm64-v8a/libcloudystorm.so"
+          ls -lh CloudyStorm-BengalDelta-Offline.apk
 
-      - name: Upload Offline APK to GitHub Release
+      - name: Upload Native Rust Offline APK to GitHub Release v3.0.0
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="${GITHUB_REF_NAME}"
           if [[ "$TAG" != v* ]]; then
-            TAG="v2.0.1"
+            TAG="v3.0.0"
           fi
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" CloudyStorm-BengalDelta-Offline.apk --clobber
           else
             gh release create "$TAG" CloudyStorm-BengalDelta-Offline.apk \
-              --title "CloudyStorm $TAG — Full Offline Android Game APK" \
-              --notes "Full offline Android APK. Renders on the phone GPU via Vulkan (WebGPU) when available, otherwise OpenGL ES 3 (WebGL2). Mobile pixel budget, lighter terrain shader, steady 60 FPS frame pacing."
+              --title "CloudyStorm $TAG — Pure Native Rust ARM64 OpenGL ES 3.2 Offline APK" \
+              --notes "100% Native Compiled Rust (arm64-v8a + armeabi-v7a) + OpenGL ES 3.2 Android Game APK (zero WebView, zero JavaScript). Features GPU Geometry Clipmaps, Hydraulic Erosion canyons, Crepuscular God Rays, Purple-White Shock Diamonds, Mach-1 Vapor Cone, Wingtip Vortices, WFC Metropolis with 3D Interior Mapping, and closed-canopy Sundarbans jungle."
           fi
 
       - name: Upload Offline APK Workflow Artifact

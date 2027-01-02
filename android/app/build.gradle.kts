@@ -11,15 +11,16 @@ android {
         applicationId = "com.cloudystorm.bengaldelta"
         minSdk = 26
         targetSdk = 35
-        versionCode = 201
-        versionName = "2.0.1"
+        versionCode = 300
+        versionName = "3.0.0"
+
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
+        }
     }
 
-    // Store all 86.4 MB of 2K PBR textures, HDRI & 3D GLB assets uncompressed in the APK
-    // so Android's C++ AssetManager memory-maps (mmap) them directly from flash storage
-    // with ZERO decompression CPU overhead and ZERO extra RAM copy!
     androidResources {
-        noCompress += listOf("jpg", "jpeg", "png", "glb", "hdr", "bin", "wasm")
+        noCompress += listOf("jpg", "jpeg", "png", "bin")
     }
 
     val keystoreFile = rootProject.file("keystore/cloudystorm-release.p12")
@@ -64,22 +65,34 @@ android {
     }
 }
 
-// Automatically bundle the complete Vite production build + 86.4 MB 3D/PBR assets into APK assets/www/
-val syncOfflineAssets by tasks.registering(Sync::class) {
-    val webDist = rootProject.file("../dist")
-    from(webDist) {
-        exclude("sw.js")
+// Clean any legacy WebView www/ assets and bundle ONLY the 8 PBR terrain & ocean textures for Native Rust!
+val cleanLegacyWebAssets by tasks.registering(Delete::class) {
+    delete(layout.projectDirectory.dir("src/main/assets/www"))
+}
+
+val syncPbrTextures by tasks.registering(Sync::class) {
+    dependsOn(cleanLegacyWebAssets)
+    from(rootProject.file("../public/assets/tex")) {
+        include(
+            "sand_diff.jpg",
+            "grass_diff.jpg",
+            "mud_diff.jpg",
+            "rock_diff.jpg",
+            "forest_diff.jpg",
+            "snow_diff.jpg",
+            "dirt_diff.jpg",
+            "waternormals.jpg"
+        )
     }
-    into(layout.projectDirectory.dir("src/main/assets/www"))
+    into(layout.projectDirectory.dir("src/main/assets/tex"))
 }
 
 tasks.named("preBuild") {
-    dependsOn(syncOfflineAssets)
+    dependsOn(syncPbrTextures)
 }
 
 dependencies {
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("androidx.activity:activity-ktx:1.9.2")
-    implementation("androidx.webkit:webkit:1.12.1")
 }
